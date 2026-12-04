@@ -6,8 +6,11 @@ import { createMatchProposal, findComparableSwap } from './domain/matchmaking'
 import { isGoalkeeper, operationalRating, positions, type MatchProposal, type Player, type Position, type Team } from './domain/types'
 import { playerColors, playerIcons, positionLabel } from './data/catalog'
 import { formatMatchShareText } from './lib/matchShare'
-import { acceptRosterInvitation, createPlayer, createRosterInvitation, ensureRoster, isRosterOwner, loadAccessibleRosters, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, manageMatchHistory, recordMatch, setArchived, updatePlayer, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
+import { acceptRosterInvitation, createPlayer, createRosterInvitation, ensureRoster, isRosterOwner, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, manageMatchHistory, recordMatch, setArchived, updatePlayer, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
 import { authErrorMessage } from './lib/authCallback'
+import { isTransientError, retry } from './lib/retry'
+import { browserStorage, clearPendingInvite, readInviteToken, rememberPendingInvite, resolveStartupRoster, type StartupDeps, type StartupRoster } from './lib/rosterStartup'
+import RosterSwitcher from './views/RosterSwitcher'
 import { signInWithGoogle, signOut, supabase } from './lib/supabase'
 
 const SquadTab = lazy(() => import('./views/SquadTab'))
@@ -18,6 +21,8 @@ type Tab = 'squad' | 'match' | 'history'
 type ThemePreference = 'system' | 'light' | 'dark'
 
 const themeStorageKey = 'fulbo-parejo-theme-preference'
+// Railway puts the API services to sleep when idle; the first requests after waking fail with 502/503 for a few seconds.
+const rosterLoadRetry = { delaysMs: [1000, 2000, 3000, 4000, 5000], shouldRetry: isTransientError }
 const fmt = (value: number) => value.toFixed(2)
 const blankDraft = { name: '', baseRating: '6', preferredPosition: '', icon: playerIcons[0], color: playerColors[0] }
 const performanceSymbols: Record<PerformanceRating, string> = { '-2': '↓', '-1': '↘', 0: '−', 1: '↗', 2: '↑' }
@@ -294,13 +299,33 @@ export default function App() {
     const initializeRoster = async () => {
       setRosterLoading(true)
       try {
-        const { data: auth } = await db.auth.getUser()
-        if (!auth.user) return
-        const token = new URLSearchParams(window.location.search).get('invite')
-        const id = token ? await acceptRosterInvitation(token) : await ensureRoster(auth.user)
-        const accessibleRosters = await loadAccessibleRosters()
-        if (token) window.history.replaceState({}, '', window.location.pathname)
-        if (live) { setRosters(accessibleRosters); setRosterId(id); if (token) setMessage('Te sumaste al plantel compartido.') }
+        const user = await retry(async () => {
+          const { data, error } = await db.auth.getUser()
+          if (error) throw error
+          return data.user
+        }, rosterLoadRetry)
+        if (!user) return
+        const deps: StartupDeps = {
+          // Accepting an invitation is a write that may have applied despite a network failure, so it runs once.
+          acceptInvitation: acceptRosterInvitation,
+          loadAccessibleRosters: () => retry(loadAccessibleRosters, rosterLoadRetry),
+          loadActiveRosterId: () => retry(() => loadActiveRosterId(user.id), rosterLoadRetry),
+          saveActiveRosterId: (id) => saveActiveRosterId(user.id, id),
+          ensureRoster: () => retry(() => ensureRoster(user), rosterLoadRetry),
+        }
+        const token = readInviteToken(window.location.search, browserStorage())
+        let startup: StartupRoster
+        try {
+          startup = await resolveStartupRoster(token, deps)
+        } catch (error) {
+          // A used or expired invitation must not lock the account out of its other rosters.
+          if (!token) throw error
+          if (live) setMessage(error instanceof Error ? error.message : 'No se pudo aceptar la invitación.')
+          startup = await resolveStartupRoster(null, deps)
+        } finally {
+          if (token) { clearPendingInvite(browserStorage()); window.history.replaceState({}, '', window.location.pathname) }
+        }
+        if (live) { setRosters(startup.rosters); setRosterId(startup.rosterId); if (startup.joined) setMessage('Te sumaste al plantel compartido.') }
       } catch (error) { if (live) setMessage(error instanceof Error ? error.message : 'No se pudo cargar tu plantel.') }
       finally { if (live) setRosterLoading(false) }
     }
@@ -315,7 +340,7 @@ export default function App() {
     const load = async () => {
       setRosterLoading(true)
       try {
-        const [loadedPlayers, loadedHistory, loadedOffsets, loadedChemistry, owner] = await Promise.all([loadPlayers(rosterId), loadHistory(rosterId), loadLatestPlayerOffsets(rosterId), loadChemistryHistory(rosterId), isRosterOwner(rosterId, userId)])
+        const [loadedPlayers, loadedHistory, loadedOffsets, loadedChemistry, owner] = await retry(() => Promise.all([loadPlayers(rosterId), loadHistory(rosterId), loadLatestPlayerOffsets(rosterId), loadChemistryHistory(rosterId), isRosterOwner(rosterId, userId)]), rosterLoadRetry)
         if (live) {
           setIsOwner(owner); setPlayers(loadedPlayers); setLatestOffsets(loadedOffsets); setChemistry(chemistryFromHistory(loadedChemistry)); setSelected(new Set()); setProposal(null); setBalancedProposal(null); setCustomMode(false); setManualSelection(null); setHistory(loadedHistory.entries); setHistoryHasMore(loadedHistory.hasMore)
         }
@@ -332,7 +357,9 @@ export default function App() {
   const discardProposal = () => { setProposal(null); setBalancedProposal(null); setCustomMode(false); setManualSelection(null); setPendingResult(null); setGoalDifference(''); setPerformanceRatings(new Map()) }
   const selectRoster = (nextRosterId: string) => {
     if (nextRosterId === rosterId) return
+    if ((selected.size > 0 || proposal) && !window.confirm('¿Cambiar de plantel? Se descartan la convocatoria y los equipos armados.')) return
     discardProposal(); setSelected(new Set()); setPlayers([]); setHistory([]); setHistoryHasMore(false); setRosterId(nextRosterId)
+    if (userId) void saveActiveRosterId(userId, nextRosterId).catch(() => setMessage('No pudimos recordar este plantel para tu próximo ingreso.'))
   }
   const makeTeams = () => { try { const next = createMatchProposal(selectedPlayers, chemistry); setProposal(next); setBalancedProposal(next); setCustomMode(false); setManualSelection(null) } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo armar el partido.') } }
   const swapDirectly = (oneId: string, twoId: string) => {
@@ -464,6 +491,7 @@ export default function App() {
   }
   const login = async () => {
     if (!configured) { setMessage('Conectá Supabase para usar tu plantel privado: faltan sus variables públicas en este entorno.'); return }
+    rememberPendingInvite(window.location.search, browserStorage())
     try { await signInWithGoogle() } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo iniciar sesión.') }
   }
   const invite = async () => {
@@ -483,7 +511,7 @@ export default function App() {
 
   return <main className="app-shell">
     {message && <NoticeToast message={message} onClose={() => setMessage(null)} />}
-    <header className="topbar"><h1>Fulbo<em>Parejo</em></h1><div className="header-actions"><SystemHelpButton onOpen={() => setRatingInfoOpen(true)} /><ThemeSelector preference={themePreference} onChange={changeThemePreference} />{isOwner && <button className="invite-button" aria-label="Invitar al plantel" title="Invitar al plantel" disabled={saving} onClick={() => void invite()}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
+    <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && rosters.length > 1 ? <RosterSwitcher currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading} onSelect={selectRoster} /> : null}</div><div className="header-actions"><SystemHelpButton onOpen={() => setRatingInfoOpen(true)} /><ThemeSelector preference={themePreference} onChange={changeThemePreference} />{isOwner && <button className="invite-button" aria-label="Invitar al plantel" title="Invitar al plantel" disabled={saving} onClick={() => void invite()}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
     {tab === 'squad' && <Suspense fallback={<TabLoader />}><SquadTab activePlayers={active} players={players} latestOffsets={latestOffsets} onCreatePlayer={() => openPlayerEditor()} onOpenPlayerDetail={openPlayerDetail} onEditPlayer={openPlayerEditor} onArchivePlayer={archive} onExport={() => downloadJson(players)} /></Suspense>}
     {tab === 'match' && (rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> : <section className="match-flow"><section className="panel callup"><div className="panel-heading"><div><p className="eyebrow">1 · CONVOCATORIA</p><h2>¿Quiénes vinieron?</h2><p className="callup-counter">👥 {selectedPlayers.length} de {active.length} confirmados</p></div><div className="callup-actions"><button className="make-teams-button" onClick={makeTeams}>Armar equipos →</button>{proposal && <button className={customMode ? 'custom-mode-toggle active' : 'custom-mode-toggle'} aria-label="Activar modo custom" title="Modo custom" onClick={() => { const next = !customMode; setCustomMode(next); setManualSelection(null); setMessage(next ? 'Modo custom activo: tocá un jugador de cada equipo para intercambiarlos libremente.' : 'Modo equilibrado activo.') }}>{customMode ? '✦' : '🛠️'}</button>}</div></div><div className="callup-groups">{groupCallupPlayers(active).map((group) => <section className="callup-group" key={group.label}><p className="callup-group-label">{group.label}</p><div className="callup-group-chips">{group.players.map((player) => <button className={selected.has(player.id) ? 'player-chip selected' : 'player-chip'} key={player.id} onClick={() => setSelected((current) => { const next = new Set(current); next.has(player.id) ? next.delete(player.id) : next.add(player.id); return next })}><span style={{ backgroundColor: player.color }}>{player.icon}</span>{player.name}</button>)}</div></section>)}</div>{active.length === 0 && <p className="muted">Primero cargá los jugadores desde Plantel.</p>}</section>
       {proposal && <><section className="versus"><div className="team-card orange"><p className="eyebrow">{proposal.teamOne.name}</p><h2>{fmt(mean(proposal.teamOne))}</h2><span>media operativa</span>{proposal.teamOne.players.map((player) => <div className="team-player" key={player.id}><button type="button" className="team-player-detail" aria-label={`Ver ficha de ${player.name}`} onClick={() => void openPlayerDetail(player)}><i style={{ backgroundColor: player.color }}>{player.icon}</i>{player.name}</button><button type="button" className="team-player-swap" aria-label={`Cambiar a ${player.name} de equipo`} onClick={() => swapComparable(player.id, 'teamOne')}><span className="team-player-details"><OffsetIndicator offset={latestOffsets.get(player.id)} /><small>{fmt(operationalRating(player))}</small></span>↔</button></div>)}</div><div className="vs">VS <small>Δ {fmt(proposal.balanceGap)}</small></div><div className="team-card blue"><p className="eyebrow">{proposal.teamTwo.name}</p><h2>{fmt(mean(proposal.teamTwo))}</h2><span>media operativa</span>{proposal.teamTwo.players.map((player) => <div className="team-player" key={player.id}><button type="button" className="team-player-detail" aria-label={`Ver ficha de ${player.name}`} onClick={() => void openPlayerDetail(player)}><i style={{ backgroundColor: player.color }}>{player.icon}</i>{player.name}</button><button type="button" className="team-player-swap" aria-label={`Cambiar a ${player.name} de equipo`} onClick={() => swapComparable(player.id, 'teamTwo')}><span className="team-player-details"><OffsetIndicator offset={latestOffsets.get(player.id)} /><small>{fmt(operationalRating(player))}</small></span>↔</button></div>)}</div></section>{proposal.unassigned && <p className="unassigned">No asignado para maximizar equilibrio: <strong>{proposal.unassigned.name}</strong></p>}<section className="panel pitch-panel"><div className="panel-heading"><div><p className="eyebrow">2 · PIZARRA</p><h2>Cancha del partido</h2></div><button onClick={() => void shareMatch(proposal.teamOne, proposal.teamTwo)}>Compartir ↗</button></div><div className="pitches"><Pitch team={proposal.teamOne} /><Pitch team={proposal.teamTwo} /></div></section><section className="panel result"><p className="eyebrow">3 · RESULTADO</p><h2>¿Quién ganó?</h2><div className="result-actions"><button className="orange-result" disabled={saving} onClick={() => openResultEditor('teamOne')}>Ganó Claro</button><button className="draw-result" disabled={saving} onClick={() => openResultEditor('draw')}>Empate</button><button className="blue-result" disabled={saving} onClick={() => openResultEditor('teamTwo')}>Ganó Oscuro</button></div></section></>}</section>)}

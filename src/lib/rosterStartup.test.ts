@@ -1,0 +1,88 @@
+import { describe, expect, it, vi } from 'vitest'
+import { clearPendingInvite, readInviteToken, rememberPendingInvite, resolveStartupRoster, type StartupDeps } from './rosterStartup'
+
+const own = { id: 'own', name: 'Mi plantel', ownerId: 'friend' }
+const shared = { id: 'shared', name: 'Fútbol de los lunes', ownerId: 'owner' }
+
+const deps = (overrides: Partial<StartupDeps> = {}): StartupDeps => ({
+  acceptInvitation: vi.fn().mockResolvedValue('shared'),
+  loadAccessibleRosters: vi.fn().mockResolvedValue([own, shared]),
+  loadActiveRosterId: vi.fn().mockResolvedValue(null),
+  saveActiveRosterId: vi.fn().mockResolvedValue(undefined),
+  ensureRoster: vi.fn().mockResolvedValue('own'),
+  ...overrides,
+})
+
+describe('resolveStartupRoster', () => {
+  it('opens the invited roster and remembers it for the next visit', async () => {
+    const d = deps()
+
+    await expect(resolveStartupRoster('token', d)).resolves.toEqual({ rosterId: 'shared', rosters: [own, shared], joined: true })
+
+    expect(d.saveActiveRosterId).toHaveBeenCalledWith('shared')
+    expect(d.ensureRoster).not.toHaveBeenCalled()
+  })
+
+  it('reopens the remembered shared roster after a reload instead of the own roster', async () => {
+    const d = deps({ loadActiveRosterId: vi.fn().mockResolvedValue('shared') })
+
+    await expect(resolveStartupRoster(null, d)).resolves.toEqual({ rosterId: 'shared', rosters: [own, shared], joined: false })
+
+    expect(d.ensureRoster).not.toHaveBeenCalled()
+  })
+
+  it('falls back to ensureRoster when the remembered roster is no longer accessible', async () => {
+    const d = deps({ loadActiveRosterId: vi.fn().mockResolvedValue('revoked') })
+
+    await expect(resolveStartupRoster(null, d)).resolves.toMatchObject({ rosterId: 'own' })
+
+    expect(d.ensureRoster).toHaveBeenCalledOnce()
+  })
+
+  it('reloads the roster list when ensureRoster creates a new roster', async () => {
+    const created = { id: 'created', name: 'Mi plantel', ownerId: 'new' }
+    const d = deps({
+      loadAccessibleRosters: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([created]),
+      ensureRoster: vi.fn().mockResolvedValue('created'),
+    })
+
+    await expect(resolveStartupRoster(null, d)).resolves.toEqual({ rosterId: 'created', rosters: [created], joined: false })
+  })
+
+  it('still opens the invited roster when remembering it fails', async () => {
+    const d = deps({ saveActiveRosterId: vi.fn().mockRejectedValue(new Error('offline')) })
+
+    await expect(resolveStartupRoster('token', d)).resolves.toMatchObject({ rosterId: 'shared', joined: true })
+  })
+})
+
+describe('pending invite', () => {
+  const storage = () => {
+    const values = new Map<string, string>()
+    return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => void values.set(key, value), removeItem: (key: string) => void values.delete(key) }
+  }
+
+  it('keeps the invite token across the Google login redirect', () => {
+    const store = storage()
+    rememberPendingInvite('?invite=abc', store)
+
+    expect(readInviteToken('', store)).toBe('abc')
+
+    clearPendingInvite(store)
+    expect(readInviteToken('', store)).toBeNull()
+  })
+
+  it('prefers the token in the URL over a stored one', () => {
+    const store = storage()
+    rememberPendingInvite('?invite=old', store)
+
+    expect(readInviteToken('?invite=new', store)).toBe('new')
+  })
+
+  it('does nothing when the URL has no invite', () => {
+    const store = storage()
+    rememberPendingInvite('', store)
+
+    expect(readInviteToken('', store)).toBeNull()
+  })
+})
