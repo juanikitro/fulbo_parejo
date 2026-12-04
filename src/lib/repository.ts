@@ -75,6 +75,17 @@ export async function loadAccessibleRosters(): Promise<RosterSummary[]> {
   return (response.data as { id: string; name: string; owner_id: string }[]).map((roster) => ({ id: roster.id, name: roster.name, ownerId: roster.owner_id }))
 }
 
+export async function loadActiveRosterId(userId: string) {
+  const response = await client().from('roster_preferences').select('active_roster_id').eq('user_id', userId).maybeSingle()
+  if (response.error) throw response.error
+  return response.data?.active_roster_id as string | null | undefined
+}
+
+export async function saveActiveRosterId(userId: string, rosterId: string) {
+  const response = await client().from('roster_preferences').upsert({ user_id: userId, active_roster_id: rosterId }, { onConflict: 'user_id' })
+  if (response.error) throw response.error
+}
+
 export async function isRosterOwner(rosterId: string, userId: string) {
   const response = await client().from('rosters').select('id').eq('id', rosterId).eq('owner_id', userId).maybeSingle()
   if (response.error) throw response.error
