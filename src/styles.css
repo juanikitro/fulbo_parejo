@@ -118,6 +118,7 @@ html[data-theme='dark'] .callup-group-label { border-color: #3c5142; }
 
 .match-guests { display: grid; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px dashed #7d896d; }
 .match-guests h3, .match-guests p, .team-swap-groups h3 { margin: 0; }
+.match-guest-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }.match-guest-editor-heading .cancel-button { min-height: 36px; padding: 5px 9px; font-size: 12px; }.add-match-guest-trigger { justify-self: start; min-height: 44px; padding: 7px 12px; border: 1px solid #7d896d; border-radius: 9px; background: transparent; color: inherit; font: inherit; font-weight: 800; }
 .match-guests form { display: grid; gap: 5px; font-size: 13px; }
 .match-guest-fields { display: flex; flex-wrap: wrap; gap: 8px; }
 .match-guest-fields input { flex: 1 1 140px; box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid #7d896d; border-radius: 8px; font: inherit; color: inherit; background: transparent; }

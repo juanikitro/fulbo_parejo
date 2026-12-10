@@ -13,9 +13,9 @@ export default function MatchGuestEditor({ guests, selected, onAdd, onToggle, on
   const [name, setName] = useState('')
   const [adding, setAdding] = useState(false)
   const inputId = useId()
-  return <section className="match-guests" aria-labelledby={`${inputId}-heading`}>
-    <h3 id={`${inputId}-heading`}>Invitados del partido</h3>
+  return <section className="match-guests" aria-label="Invitados del partido">
     {!adding ? <button type="button" className="add-match-guest-trigger" onClick={() => setAdding(true)}>Añadir invitado</button> : <>
+    <div className="match-guest-editor-heading"><h3 id={`${inputId}-heading`}>Invitados del partido</h3><button type="button" className="cancel-button" onClick={() => setAdding(false)}>Cerrar</button></div>
     <p className="muted">Solo para este partido. No se agregan al plantel ni tienen media.</p>
     <form onSubmit={(event) => {
       event.preventDefault()
