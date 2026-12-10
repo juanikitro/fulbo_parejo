@@ -69,6 +69,16 @@ describe('toChemistryHistory', () => {
 })
 
 describe('toPlayerMatchHistoryEntries', () => {
+  it('distinguishes a known zero from an unknown goal count', () => {
+    const matches = { created_at: '2026-07-30T13:00:00.000Z', match_results: { outcome: 'draw' as const, goal_difference: null } }
+    const base = { team: 1 as const, rating_offset: '0', performance_rating: 0 as const, matches }
+    const entries = toPlayerMatchHistoryEntries([
+      { ...base, match_id: 'match-a', goals: 0 },
+      { ...base, match_id: 'match-b', goals: null },
+    ] as Parameters<typeof toPlayerMatchHistoryEntries>[0])
+    expect(entries.map(({ id, goals }) => [id, goals])).toEqual([['match-b', null], ['match-a', 0]])
+  })
+
   it('maps the result from the participant team and sorts newest first', () => {
     expect(toPlayerMatchHistoryEntries([{
       match_id: 'old', team: 2, rating_offset: '-0.12', performance_rating: 2,
