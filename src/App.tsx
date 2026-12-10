@@ -1,9 +1,10 @@
-import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { chemistryPairsFromHistory, chemistryScores, type ChemistryPair, type PairChemistry } from './domain/chemistry'
 import { groupCallupPlayers } from './domain/callup'
 import { performanceLevels, type PerformanceRating, type RecordedResult } from './domain/elo'
 import { parseInitialRating, requestedBaseRating } from './domain/initialRating'
 import { createMatchProposal, findComparableSwap } from './domain/matchmaking'
+import { planGuestMatch as defaultGuestMatchPlanner, projectDraftShare } from './domain/matchFlow'
 import { addMatchGuest, canRecordMatchProposal, createGuestMatchProposal, type GuestMatchPlanner, type GuestMatchProposal, type MatchGuest } from './domain/matchGuests'
 import { describeMatchProposal } from './domain/matchmakingExplanation'
 import { isGoalkeeper, operationalRating, positions, type MatchProposal, type Player, type Position, type Team } from './domain/types'
@@ -20,6 +21,7 @@ import { signInWithGoogle, signOut, supabase } from './lib/supabase'
 const SquadTab = lazy(() => import('./views/SquadTab'))
 const HistoryTab = lazy(() => import('./views/HistoryTab'))
 const PlayerDetail = lazy(() => import('./views/PlayerDetail'))
+const PlayerChemistryPanel = lazy(() => import('./views/PlayerChemistryPanel'))
 const LandingPage = lazy(() => import('./views/LandingPage'))
 
 type Tab = 'squad' | 'match' | 'history'
@@ -300,7 +302,7 @@ function TeamSwapDialog({ teams, manual, selection, onClose, onSelect }: {
 
 type AppGuestMatchPlanner = (...args: [...Parameters<GuestMatchPlanner>, PairChemistry]) => ReturnType<GuestMatchPlanner>
 
-export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatchPlanner }) {
+export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { planGuestMatch?: AppGuestMatchPlanner }) {
   const configured = Boolean(supabase)
   const [tab, setTab] = useState<Tab>('match')
   const [themePreference, setThemePreference] = useState<ThemePreference>(loadThemePreference)
@@ -339,10 +341,30 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
   const [playerHistoryLoading, setPlayerHistoryLoading] = useState(false)
   const [playerHistoryError, setPlayerHistoryError] = useState<string | null>(null)
   const detailRequest = useRef(0)
+  const rosterGeneration = useRef(0)
   const authenticatedUserId = useRef<string | null>(null)
   const [ratingInfoOpen, setRatingInfoOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+
+  const discardProposal = useCallback(() => {
+    setGuestProposal(null); setProposal(null); setBalancedProposal(null)
+    setCustomMode(false); setManualSelection(null); setTeamSwapOpen(false); setPendingResult(null)
+    setGoalDifference(''); setPerformanceRatings(new Map()); setGoalDrafts(new Map())
+  }, [])
+  const closePlayerDetail = useCallback(() => {
+    detailRequest.current += 1
+    setDetailPlayer(null); setPlayerMatchHistory([]); setPlayerHistoryError(null); setPlayerHistoryLoading(false)
+  }, [])
+  const clearRosterScope = useCallback(() => {
+    rosterGeneration.current += 1
+    discardProposal()
+    closePlayerDetail()
+    setSelected(new Set()); setGuests([]); setIsOwner(false); setCanManageRatings(false)
+    setPlayers([]); setLatestOffsets(new Map()); setChemistryPairs([]); setHistory([]); setHistoryHasMore(false)
+    setHistoryLoadingMore(false); setEditorOpen(false); setEditingPlayer(null); setDraft(blankDraft)
+    setEditingHistory(null); setRatingInfoOpen(false); setTab('match'); setSaving(false)
+  }, [closePlayerDetail, discardProposal])
 
   useEffect(() => {
     if (!message) return
@@ -378,8 +400,8 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
       if (!live) return
       if (authenticatedUserId.current !== id) {
         setRosterLoading(Boolean(id))
-        setSelected(new Set()); setGuests([]); setGuestProposal(null); setProposal(null); setTeamSwapOpen(false)
-        setManualSelection(null); setPendingResult(null)
+        clearRosterScope()
+        setRosterId(null); setRosters([]); setMessage(null)
       }
       authenticatedUserId.current = id
       setUserId(id)
@@ -388,7 +410,7 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
     db.auth.getSession().then(({ data }) => sync(data.session?.user.id ?? null))
     const { data: listener } = db.auth.onAuthStateChange((_event, session) => sync(session?.user.id ?? null))
     return () => { live = false; listener.subscription.unsubscribe() }
-  }, [])
+  }, [clearRosterScope])
 
   useEffect(() => {
     const error = authErrorMessage()
@@ -440,15 +462,28 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
     const db = supabase
     if (!db || !userId || !rosterId) return
     let live = true
+    const generation = rosterGeneration.current
+    const isCurrent = () => live && generation === rosterGeneration.current
     const load = async () => {
       setRosterLoading(true)
       try {
-        const [loadedPlayers, loadedHistory, loadedOffsets, loadedChemistry, owner, canManage] = await retry(() => Promise.all([loadPlayers(rosterId), loadHistory(rosterId), loadLatestPlayerOffsets(rosterId), loadChemistryHistory(rosterId), isRosterOwner(rosterId, userId), canWriteRoster(rosterId)]), rosterLoadRetry)
-        if (live) {
-          setIsOwner(owner); setCanManageRatings(canManage); setPlayers(loadedPlayers); setLatestOffsets(loadedOffsets); setChemistryPairs(chemistryPairsFromHistory(loadedChemistry)); setSelected(new Set()); setGuests([]); setGuestProposal(null); setProposal(null); setBalancedProposal(null); setCustomMode(false); setManualSelection(null); setTeamSwapOpen(false); setPendingResult(null); setHistory(loadedHistory.entries); setHistoryHasMore(loadedHistory.hasMore)
+        const [loadedPlayers, owner, canManage] = await retry(() => Promise.all([
+          loadPlayers(rosterId), isRosterOwner(rosterId, userId), canWriteRoster(rosterId),
+        ]), rosterLoadRetry)
+        if (!isCurrent()) return
+        // T5B replaces the legacy full player read for basic-role accounts with the safe lineup contract.
+        // Until then, never load the new detail and history data without a positive manager capability.
+        if (canManage) {
+          const [loadedHistory, loadedOffsets, loadedChemistry] = await retry(() => Promise.all([
+            loadHistory(rosterId), loadLatestPlayerOffsets(rosterId), loadChemistryHistory(rosterId),
+          ]), rosterLoadRetry)
+          if (!isCurrent()) return
+          setHistory(loadedHistory.entries); setHistoryHasMore(loadedHistory.hasMore)
+          setLatestOffsets(loadedOffsets); setChemistryPairs(chemistryPairsFromHistory(loadedChemistry))
         }
-      } catch (error) { if (live) setMessage(error instanceof Error ? error.message : 'No se pudo cargar tu plantel.') }
-      finally { if (live) setRosterLoading(false) }
+        setIsOwner(owner); setCanManageRatings(canManage); setPlayers(loadedPlayers)
+      } catch (error) { if (isCurrent()) setMessage(error instanceof Error ? error.message : 'No se pudo cargar tu plantel.') }
+      finally { if (isCurrent()) setRosterLoading(false) }
     }
     void load()
     return () => { live = false }
@@ -458,10 +493,9 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
   const selectedPlayers = players.filter((player) => selected.has(player.id) && !player.archived)
   const selectedGuests = guests.filter((guest) => selected.has(guest.id))
   const match = guestProposal ?? proposal
-  const officialProposal = canRecordMatchProposal(match) ? match : null
+  const officialProposal = canManageRatings && canRecordMatchProposal(match) ? match : null
   const rosterName = rosters.find(({ id }) => id === rosterId)?.name
   const mean = (team: Team) => team.operationalRating / team.players.length
-  const discardProposal = () => { setGuestProposal(null); setProposal(null); setBalancedProposal(null); setCustomMode(false); setManualSelection(null); setTeamSwapOpen(false); setPendingResult(null); setGoalDifference(''); setPerformanceRatings(new Map()); setGoalDrafts(new Map()) }
   const toggleCallup = (id: string) => {
     setSelected((current) => {
       const next = new Set(current)
@@ -471,6 +505,7 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
     discardProposal()
   }
   const addGuest = (name: string) => {
+    if (!canManageRatings) return
     const next = addMatchGuest(guests, name)
     if (next === guests) return
     setGuests(next)
@@ -483,7 +518,7 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
   const selectRoster = (nextRosterId: string) => {
     if (nextRosterId === rosterId) return
     if ((selected.size > 0 || guests.length > 0 || match) && !window.confirm('¿Cambiar de plantel? Se descartan la convocatoria y los equipos armados.')) return
-    closePlayerDetail(); setCanManageRatings(false); discardProposal(); setSelected(new Set()); setGuests([]); setPlayers([]); setHistory([]); setHistoryHasMore(false); setRosterId(nextRosterId)
+    clearRosterScope(); setRosterLoading(true); setRosterId(nextRosterId)
     if (userId) void saveActiveRosterId(userId, nextRosterId).catch(() => setMessage('No pudimos recordar este plantel para tu próximo ingreso.'))
   }
   const makeTeams = () => {
@@ -491,7 +526,7 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
     const chemistry = chemistryScores(chemistryPairs)
     try {
       if (selectedGuests.length) {
-        if (!planGuestMatch) throw new Error('El armado con invitados todavía no está disponible.')
+        if (!canManageRatings) return
         setGuestProposal(createGuestMatchProposal(selectedPlayers, selectedGuests, (roster, guests) => planGuestMatch(roster, guests, chemistry)))
       } else {
         const next = createMatchProposal(selectedPlayers, chemistry, chemistryScores(chemistryPairs, { sufficientEvidenceOnly: true }))
@@ -501,10 +536,11 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
   }
   const shareProposal = () => {
     if (!match) return
-    void shareMatch(match.teamOne, match.teamTwo, {
+    const display = officialProposal ?? projectDraftShare(match)
+    void shareMatch(display.teamOne, display.teamTwo, {
       rosterName,
       latestOffsets: officialProposal ? latestOffsets : undefined,
-      unassigned: guestProposal?.unassigned,
+      unassigned: officialProposal ? undefined : display.unassigned,
     }).catch(() => setMessage('No se pudo compartir el partido.'))
   }
   const swapDirectly = (oneId: string, twoId: string) => {
@@ -533,7 +569,7 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
     setManualSelection(null)
   }
   const swapComparable = (playerId: string, source: 'teamOne' | 'teamTwo') => {
-    if (guestProposal) { selectManualPlayer(playerId, source); return }
+    if (guestProposal || !canManageRatings) { selectManualPlayer(playerId, source); return }
     if (!proposal) return
     if (customMode) { selectManualPlayer(playerId, source); return }
     const origin = source === 'teamOne' ? proposal.teamOne : proposal.teamTwo
@@ -552,6 +588,7 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
     setMessage(`🔄 ${player.name} cambió por ${counterpart.name}.`)
   }
   const openPlayerEditor = (player?: Player) => {
+    if (!canManageRatings) return
     setEditingPlayer(player ?? null)
     setDraft(player ? { name: player.name, baseRating: String(player.baseRating), preferredPosition: player.preferredPosition ?? '', secondaryPosition: player.secondaryPosition ?? '', icon: player.icon, color: player.color } : blankDraft)
     setEditorOpen(true)
@@ -574,17 +611,19 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
   const setPlayerPerformance = (playerId: string, rating: PerformanceRating) => setPerformanceRatings((current) => new Map(current).set(playerId, rating))
   const setPlayerGoals = (playerId: string, value: string) => setGoalDrafts((current) => new Map(current).set(playerId, value))
   const loadMoreHistory = async () => {
-    if (!rosterId || historyLoadingMore || !historyHasMore) return
+    if (!canManageRatings || !rosterId || historyLoadingMore || !historyHasMore) return
+    const generation = rosterGeneration.current
     setHistoryLoadingMore(true)
     try {
       const page = await loadHistory(rosterId, history.length)
+      if (generation !== rosterGeneration.current) return
       setHistory((current) => [...current, ...page.entries.filter((entry) => !current.some((currentEntry) => currentEntry.id === entry.id))])
       setHistoryHasMore(page.hasMore)
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudieron cargar los partidos anteriores.') }
-    finally { setHistoryLoadingMore(false) }
+    } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudieron cargar los partidos anteriores.') }
+    finally { if (generation === rosterGeneration.current) setHistoryLoadingMore(false) }
   }
   const openPlayerDetail = async (player: Player) => {
-    if (!rosterId) return
+    if (!rosterId || !canManageRatings) return
     const request = ++detailRequest.current
     setDetailPlayer(player); setPlayerMatchHistory([]); setPlayerHistoryError(null); setPlayerHistoryLoading(true)
     try {
@@ -596,69 +635,97 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
       if (request === detailRequest.current) setPlayerHistoryLoading(false)
     }
   }
-  const closePlayerDetail = () => { detailRequest.current += 1; setDetailPlayer(null); setPlayerMatchHistory([]); setPlayerHistoryError(null) }
   const savePlayer = async (event: React.FormEvent) => {
-    event.preventDefault(); if (!rosterId || !draft.name.trim()) return
+    event.preventDefault(); if (!canManageRatings || !rosterId || !draft.name.trim()) return
     const rating = parseInitialRating(draft.baseRating)
     if (rating === null) { setMessage('Ingresá una media inicial entre 0 y 100.'); return }
+    const generation = rosterGeneration.current
     setSaving(true)
     try {
       const attributes = { name: draft.name, preferredPosition: (draft.preferredPosition || undefined) as Position | undefined, icon: draft.icon, color: draft.color }
       const secondaryPosition = (draft.secondaryPosition || undefined) as Position | undefined
       const baseChange = editingPlayer ? requestedBaseRating(rating, editingPlayer.baseRating) : null
       const player = editingPlayer
-        ? await updatePlayer(editingPlayer.id, { ...attributes, secondaryPosition: secondaryPosition ?? null, baseRating: baseChange })
+        ? await updatePlayer(editingPlayer.id, {
+          ...attributes,
+          secondaryPosition: secondaryPosition === editingPlayer.secondaryPosition ? undefined : secondaryPosition ?? null,
+          baseRating: baseChange,
+        })
         : await createPlayer(rosterId, { ...attributes, secondaryPosition, baseRating: rating, learnedRating: rating, eloSeed: rating })
+      if (generation !== rosterGeneration.current) return
       setPlayers((current) => editingPlayer ? current.map((entry) => entry.id === player.id ? player : entry) : [...current, player])
       discardProposal(); setEditorOpen(false); setEditingPlayer(null); setDraft(blankDraft)
       if (baseChange !== null) setMessage('Media inicial actualizada. Se conservó el aprendizaje.')
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo guardar el jugador.') } finally { setSaving(false) }
+    } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo guardar el jugador.') }
+    finally { if (generation === rosterGeneration.current) setSaving(false) }
   }
   const resetLearning = async (player: Player) => {
     if (!canManageRatings || saving || !window.confirm(`¿Reiniciar la media aprendida de ${player.name}? Se conservarán los partidos.`)) return
+    const generation = rosterGeneration.current
     setSaving(true)
     try {
       const updated = await resetPlayerLearning(player.id)
+      if (generation !== rosterGeneration.current) return
       setPlayers((current) => current.map((entry) => entry.id === updated.id ? updated : entry))
       discardProposal()
       setMessage('Media aprendida reiniciada. Se conservaron los partidos.')
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo reiniciar la media aprendida.') }
-    finally { setSaving(false) }
+    } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo reiniciar la media aprendida.') }
+    finally { if (generation === rosterGeneration.current) setSaving(false) }
   }
   const archive = async (player: Player) => {
-    if (!window.confirm(`¿Archivar a ${player.name}? Podés recuperarlo luego desde la base de datos.`)) return
-    try { await setArchived(player.id, true); setPlayers((current) => current.map((entry) => entry.id === player.id ? { ...entry, archived: true } : entry)); setSelected((current) => { const next = new Set(current); next.delete(player.id); return next }); discardProposal() } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo archivar el jugador.') }
+    if (!canManageRatings || !window.confirm(`¿Archivar a ${player.name}? Podés recuperarlo luego desde la base de datos.`)) return
+    const generation = rosterGeneration.current
+    try {
+      await setArchived(player.id, true)
+      if (generation !== rosterGeneration.current) return
+      setPlayers((current) => current.map((entry) => entry.id === player.id ? { ...entry, archived: true } : entry))
+      setSelected((current) => { const next = new Set(current); next.delete(player.id); return next })
+      discardProposal()
+    } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo archivar el jugador.') }
+  }
+  const refreshMatchData = async (id: string, generation: number) => {
+    if (generation !== rosterGeneration.current) return false
+    const [updatedPlayers, updatedHistory, updatedOffsets, updatedChemistry] = await Promise.all([
+      loadPlayers(id), loadHistory(id), loadLatestPlayerOffsets(id), loadChemistryHistory(id),
+    ])
+    if (generation !== rosterGeneration.current) return false
+    setPlayers(updatedPlayers); setHistory(updatedHistory.entries); setHistoryHasMore(updatedHistory.hasMore)
+    setLatestOffsets(updatedOffsets); setChemistryPairs(chemistryPairsFromHistory(updatedChemistry)); discardProposal()
+    return true
   }
   const record = async (result: RecordedResult) => {
     if (!officialProposal || selectedGuests.length || !rosterId) return
+    const generation = rosterGeneration.current
     setSaving(true)
     try {
       const margin = goalDifference === '' ? undefined : Number(goalDifference)
       if (margin !== undefined && (!Number.isInteger(margin) || margin < 0)) throw new Error('La diferencia de goles debe ser un entero positivo.')
       await recordMatch(rosterId, officialProposal.teamOne, officialProposal.teamTwo, officialProposal.unassigned?.id, result, margin, performanceRatings, parseGoalDrafts(goalDrafts))
-      const [updatedPlayers, updatedHistory, updatedOffsets, updatedChemistry] = await Promise.all([loadPlayers(rosterId), loadHistory(rosterId), loadLatestPlayerOffsets(rosterId), loadChemistryHistory(rosterId)])
-      setPlayers(updatedPlayers); setHistory(updatedHistory.entries); setHistoryHasMore(updatedHistory.hasMore); setLatestOffsets(updatedOffsets); setChemistryPairs(chemistryPairsFromHistory(updatedChemistry)); discardProposal(); setMessage('Resultado guardado y medias actualizadas.')
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo registrar el resultado.') } finally { setSaving(false) }
+      if (await refreshMatchData(rosterId, generation)) setMessage('Resultado guardado y medias actualizadas.')
+    } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo registrar el resultado.') }
+    finally { if (generation === rosterGeneration.current) setSaving(false) }
   }
   const saveHistoryEdit = async () => {
-    if (!editingHistory || !rosterId) return
+    if (!canManageRatings || !editingHistory || !rosterId) return
+    const generation = rosterGeneration.current
     setSaving(true)
     try {
       const margin = goalDifference === '' ? undefined : Number(goalDifference)
       if (margin !== undefined && (!Number.isInteger(margin) || margin < 0)) throw new Error('La diferencia de goles debe ser un entero positivo.')
       await manageMatchHistory(editingHistory.id, 'edit', historyResult === 'teamOne' ? 'team_one' : historyResult === 'teamTwo' ? 'team_two' : 'draw', margin, performanceRatings, parseGoalDrafts(goalDrafts))
-      const [updatedPlayers, updatedHistory, updatedOffsets, updatedChemistry] = await Promise.all([loadPlayers(rosterId), loadHistory(rosterId), loadLatestPlayerOffsets(rosterId), loadChemistryHistory(rosterId)])
-      setPlayers(updatedPlayers); setHistory(updatedHistory.entries); setHistoryHasMore(updatedHistory.hasMore); setLatestOffsets(updatedOffsets); setChemistryPairs(chemistryPairsFromHistory(updatedChemistry)); discardProposal(); closeHistoryEditor(); setMessage('Partido editado y medias recalculadas.')
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo editar el partido.') } finally { setSaving(false) }
+      if (await refreshMatchData(rosterId, generation)) { closeHistoryEditor(); setMessage('Partido editado y medias recalculadas.') }
+    } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo editar el partido.') }
+    finally { if (generation === rosterGeneration.current) setSaving(false) }
   }
   const deleteHistoryEntry = async (entry: HistoryEntry) => {
-    if (!rosterId || !window.confirm('¿Borrar este partido? Se recalcularán las medias Elo.')) return
+    if (!canManageRatings || !rosterId || !window.confirm('¿Borrar este partido? Se recalcularán las medias Elo.')) return
+    const generation = rosterGeneration.current
     setSaving(true)
     try {
       await manageMatchHistory(entry.id, 'delete')
-      const [updatedPlayers, updatedHistory, updatedOffsets, updatedChemistry] = await Promise.all([loadPlayers(rosterId), loadHistory(rosterId), loadLatestPlayerOffsets(rosterId), loadChemistryHistory(rosterId)])
-      setPlayers(updatedPlayers); setHistory(updatedHistory.entries); setHistoryHasMore(updatedHistory.hasMore); setLatestOffsets(updatedOffsets); setChemistryPairs(chemistryPairsFromHistory(updatedChemistry)); discardProposal(); setMessage('Partido borrado y medias recalculadas.')
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo borrar el partido.') } finally { setSaving(false) }
+      if (await refreshMatchData(rosterId, generation)) setMessage('Partido borrado y medias recalculadas.')
+    } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo borrar el partido.') }
+    finally { if (generation === rosterGeneration.current) setSaving(false) }
   }
   const logout = async () => {
     setSaving(true)
@@ -687,7 +754,7 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
   return <main className="app-shell">
     {message && <NoticeToast message={message} onClose={() => setMessage(null)} />}
     <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && rosters.length > 1 ? <RosterSwitcher currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading} onSelect={selectRoster} /> : null}</div><div className="header-actions"><SystemHelpButton onOpen={() => setRatingInfoOpen(true)} /><ThemeSelector preference={themePreference} onChange={changeThemePreference} />{isOwner && <button className="invite-button" aria-label="Invitar al plantel" title="Invitar al plantel" disabled={saving} onClick={() => void invite()}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
-    {tab === 'squad' && <Suspense fallback={<TabLoader />}><SquadTab activePlayers={active} players={players} latestOffsets={latestOffsets} onCreatePlayer={() => openPlayerEditor()} onOpenPlayerDetail={openPlayerDetail} onEditPlayer={openPlayerEditor} onArchivePlayer={archive} onExport={() => downloadJson(players)} /></Suspense>}
+    {canManageRatings && tab === 'squad' && <Suspense fallback={<TabLoader />}><SquadTab activePlayers={active} players={players} latestOffsets={latestOffsets} onCreatePlayer={() => openPlayerEditor()} onOpenPlayerDetail={openPlayerDetail} onEditPlayer={openPlayerEditor} onArchivePlayer={archive} onExport={() => downloadJson(players)} /></Suspense>}
     {tab === 'match' && (rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> : <section className="match-flow">
       <section className="panel callup">
         <div className="panel-heading">
@@ -711,7 +778,7 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
           </button>)}</div>
         </section>)}</div>
         {active.length === 0 && <p className="muted">Todavía no hay jugadores en el plantel.</p>}
-        <MatchGuestEditor key={rosterId ?? userId} guests={guests} selected={selected} onAdd={addGuest} onToggle={toggleCallup} onRemove={removeGuest} />
+        {canManageRatings && <MatchGuestEditor key={JSON.stringify([userId, rosterId])} guests={guests} selected={selected} onAdd={addGuest} onToggle={toggleCallup} onRemove={removeGuest} />}
       </section>
       {match && <>
         <section className="versus">
@@ -722,7 +789,7 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
               <p className="eyebrow">{team.name}</p>
               {ratedTeam && <><h2>{fmt(mean(ratedTeam))}</h2><span>media operativa</span></>}
               {team.players.map((player) => {
-                const ratedPlayer = 'baseRating' in player ? player : null
+                const ratedPlayer = officialProposal && 'baseRating' in player ? player : null
                 return <div className="team-player" key={player.id}>
                   {ratedPlayer ? <button type="button" className="team-player-detail" aria-label={`Ver ficha de ${player.name}`} onClick={() => void openPlayerDetail(ratedPlayer)}>
                     <i aria-hidden="true" style={{ backgroundColor: player.color }}>{player.icon}</i>{player.name}
@@ -738,12 +805,12 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
             </div>}</Fragment>
           })}
         </section>
-        {match.unassigned && <p className="unassigned">No asignado para maximizar equilibrio: <strong>{formatSharedPlayerName(match.unassigned)}</strong></p>}
+        {match.unassigned && <p className="unassigned">Sin asignar: <strong>{formatSharedPlayerName(match.unassigned)}</strong></p>}
         <section className="panel pitch-panel">
           <div className="panel-heading"><div><p className="eyebrow">2 · PIZARRA</p><h2>Cancha del partido</h2></div><button type="button" onClick={shareProposal}>Compartir ↗</button></div>
           <div className="pitches"><Pitch team={match.teamOne} /><Pitch team={match.teamTwo} /></div>
         </section>
-        <section className="panel result"><p className="eyebrow">3 · RESULTADO</p>
+        {canManageRatings && <section className="panel result"><p className="eyebrow">3 · RESULTADO</p>
           {officialProposal && !selectedGuests.length ? <>
             <h2>¿Quién ganó?</h2>
             <div className="result-actions">
@@ -752,18 +819,19 @@ export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatch
               <button type="button" className="blue-result" disabled={saving} onClick={() => openResultEditor('teamTwo')}>Ganó Oscuro</button>
             </div>
           </> : <p>Podés compartir este armado, pero no registrar un resultado oficial con invitados, incluso si quedaron sin asignar.</p>}
-        </section>
+        </section>}
       </>}
     </section>)}
-    {tab === 'history' && <Suspense fallback={<TabLoader />}><HistoryTab history={history} saving={saving} hasMore={historyHasMore} loadingMore={historyLoadingMore} onEdit={openHistoryEditor} onDelete={deleteHistoryEntry} onLoadMore={loadMoreHistory} /></Suspense>}
+    {canManageRatings && tab === 'history' && <Suspense fallback={<TabLoader />}><HistoryTab history={history} saving={saving} hasMore={historyHasMore} loadingMore={historyLoadingMore} onEdit={openHistoryEditor} onDelete={deleteHistoryEntry} onLoadMore={loadMoreHistory} /></Suspense>}
     {editorOpen && <PlayerEditor draft={draft} editingPlayer={editingPlayer} saving={saving} onClose={() => setEditorOpen(false)} onSubmit={(event) => void savePlayer(event)} onChange={setDraft} />}
     {pendingResult && officialProposal && !selectedGuests.length && <ResultEditor result={pendingResult} goalDifference={goalDifference} saving={saving} participants={[...officialProposal.teamOne.players, ...officialProposal.teamTwo.players]} performanceRatings={performanceRatings} goalDrafts={goalDrafts} onPlayerGoalsChange={setPlayerGoals} onClose={closeResultEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onSave={() => void record(pendingResult)} />}
-    {teamSwapOpen && match && <TeamSwapDialog teams={match} manual={customMode || Boolean(guestProposal)} selection={manualSelection}
+    {teamSwapOpen && match && <TeamSwapDialog teams={match} manual={customMode || !officialProposal} selection={manualSelection}
       onClose={() => { setTeamSwapOpen(false); setManualSelection(null) }} onSelect={swapComparable} />}
     {editingHistory && <ResultEditor result={historyResult} goalDifference={goalDifference} saving={saving} participants={historyParticipants} performanceRatings={performanceRatings} goalDrafts={goalDrafts} existingGoals={new Map(editingHistory.playerOffsets.map(({ playerId, goals }) => [playerId, goals]))} onPlayerGoalsChange={setPlayerGoals} onClose={closeHistoryEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onResultChange={setHistoryResult} onSave={() => void saveHistoryEdit()} />}
-    {detailPlayer && <Suspense fallback={<TabLoader label="Cargando ficha…" />}><PlayerDetail player={players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer} history={playerMatchHistory} loading={playerHistoryLoading} error={playerHistoryError} saving={saving} onReset={canManageRatings ? () => void resetLearning(detailPlayer) : undefined} onClose={closePlayerDetail} /></Suspense>}
+    {canManageRatings && detailPlayer && <Suspense fallback={<TabLoader label="Cargando ficha…" />}><PlayerDetail player={players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer} history={playerMatchHistory} loading={playerHistoryLoading} error={playerHistoryError} saving={saving} onReset={() => void resetLearning(detailPlayer)} onClose={closePlayerDetail}
+      chemistryPanel={<Suspense fallback={<TabLoader label="Cargando química…" />}><PlayerChemistryPanel playerId={detailPlayer.id} players={players} pairs={chemistryPairs} /></Suspense>} /></Suspense>}
     {ratingInfoOpen && <RatingInfo onClose={() => setRatingInfoOpen(false)} />}
     <footer className="cafecito-support"><a href="https://cafecito.app/juanikitro" rel="noopener noreferrer" target="_blank">☕ <span>Doname un cafecito</span><span aria-hidden="true">↗</span></a></footer>
-    <nav className="bottom-nav">{([['squad', '👥', 'Plantel'], ['match', '⚽', 'Nuevo partido'], ['history', '📋', 'Historial']] as const).map(([key, icon, label]) => <button className={tab === key ? 'active' : ''} key={key} onClick={() => setTab(key)}><span>{icon}</span>{label}</button>)}</nav>
+    <nav className="bottom-nav">{([['squad', '👥', 'Plantel'], ['match', '⚽', 'Nuevo partido'], ['history', '📋', 'Historial']] as const).filter(([key]) => canManageRatings || key === 'match').map(([key, icon, label]) => <button className={tab === key ? 'active' : ''} key={key} onClick={() => setTab(key)}><span>{icon}</span>{label}</button>)}</nav>
   </main>
 }

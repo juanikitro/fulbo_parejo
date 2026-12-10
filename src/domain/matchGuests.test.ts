@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { addMatchGuest, createGuestMatchProposal, canRecordMatchProposal } from './matchGuests'
 import type { Player } from './types'
-import '../views/MatchGuestEditor.test'
 
 const ana: Player = { id: 'ana', name: 'Ana', baseRating: 9, learnedRating: 9, eloSeed: 9, icon: '⚽', color: '#fff' }
 const guest = addMatchGuest([], '  Ana  ', () => 'opaque')[0]!

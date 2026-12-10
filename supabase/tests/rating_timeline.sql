@@ -99,6 +99,15 @@ begin
   exception when insufficient_privilege then null;
   end;
   perform update_roster_player(a, 'Player A', 9, 'DC', 'P', '#000000');
+  if not exists (select from players where id = a and secondary_position = 'MC'
+      and base_rating = 9 and learned_rating = 9 + offset_after_reset) then
+    raise exception 'Omitting the secondary position during a base edit must preserve the position and learning';
+  end if;
+  perform update_roster_player(a, 'Player A', null, 'DC', 'P', '#000000', null, true);
+  if not exists (select from players where id = a and secondary_position is null
+      and base_rating = 9 and learned_rating = 9 + offset_after_reset) then
+    raise exception 'Explicitly clearing the secondary position must not rewrite learning';
+  end if;
   perform manage_match_history(legacy, 'edit', 'team_two', null);
   if not exists (select from players where id = a and base_rating = 9 and learned_rating = 9 + offset_after_reset)
     or not exists (select from players where id = b and learned_rating = 6.12) then
