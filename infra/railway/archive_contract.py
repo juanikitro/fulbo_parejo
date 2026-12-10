@@ -1,0 +1,62 @@
+"""Release archive inventory shared by backups and the guarded restore."""
+from dataclasses import dataclass
+import re
+
+APP_TABLES = frozenset({
+    "admin_users", "match_participants", "match_results", "matches", "players",
+    "roster_access", "roster_invitations", "roster_preferences", "rosters",
+})
+PRIVATE_NAMESPACE = (b"SCHEMA - match_proposal_private ", b"ACL - SCHEMA match_proposal_private ")
+MIGRATION_OBJECTS = (
+    b"TABLE fulbo_parejo player_rating_events ",
+    b"TABLE DATA fulbo_parejo player_rating_events ",
+    b"SEQUENCE fulbo_parejo rating_timeline_order ",
+    b"SEQUENCE SET fulbo_parejo rating_timeline_order ",
+    b"FUNCTION fulbo_parejo update_roster_player(uuid, text, numeric, text, text, text, text, boolean) ",
+    b"FUNCTION fulbo_parejo reset_player_learning(uuid) ",
+    b"FUNCTION fulbo_parejo get_roster_role(uuid) ",
+    b"FUNCTION fulbo_parejo proposal_roster_catalog(uuid) ",
+    b"FUNCTION match_proposal_private roster_role(uuid, uuid) ",
+    b"FUNCTION match_proposal_private proposal_inputs(uuid, uuid, uuid[]) ",
+    b"ACL match_proposal_private FUNCTION roster_role(p_actor_id uuid, p_roster_id uuid) ",
+    b"ACL match_proposal_private FUNCTION proposal_inputs(p_actor_id uuid, p_roster_id uuid, p_selected uuid[]) ",
+) + PRIVATE_NAMESPACE
+MIGRATION_HINTS = tuple(entry.split(b"(", 1)[0] for entry in MIGRATION_OBJECTS)
+TOC_ENTRY = re.compile(rb"^\d+; \d+ \d+ ([^\r\n]+)$")
+
+
+@dataclass(frozen=True)
+class ArchivePlan:
+    selection: tuple[str, ...]
+    tables: tuple[str, ...]
+    migrated: bool
+    private_namespace_entries: tuple[bytes, ...]
+
+
+def archive_plan(toc, *, expect_migrated=False):
+    """Admit only the complete legacy or timeline-plus-privacy generation."""
+    entries = tuple((match[1], line) for line in toc.splitlines() if (match := TOC_ENTRY.fullmatch(line)))
+
+    def find(prefix):
+        return tuple(line for body, line in entries if body.startswith(prefix))
+
+    migrated = expect_migrated or any(
+        body.startswith(MIGRATION_HINTS) or b" match_proposal_private " in body for body, _ in entries
+    )
+    if migrated and any(len(find(marker)) != 1 for marker in MIGRATION_OBJECTS):
+        raise RuntimeError("Archive has an incomplete rating/private proposal migration lineage")
+
+    expected_tables = APP_TABLES | ({"player_rating_events"} if migrated else set())
+    actual_tables = [body.split()[2] for body, _ in entries if body.startswith(b"TABLE fulbo_parejo ")]
+    required_rows = (b"TABLE DATA auth users ",) + tuple(
+        f"{kind} fulbo_parejo {table} ".encode()
+        for kind in ("TABLE DATA", "ROW SECURITY") for table in expected_tables
+    )
+    if (sorted(actual_tables) != sorted(table.encode() for table in expected_tables)
+            or any(len(find(marker)) != 1 for marker in required_rows)):
+        raise RuntimeError("Archive application or Auth inventory is incompatible")
+
+    schemas = ("auth", "fulbo_parejo", "match_proposal_private") if migrated else ("auth", "fulbo_parejo")
+    namespace_entries = tuple(line for body, line in entries if body.startswith(PRIVATE_NAMESPACE))
+    return ArchivePlan(tuple(f"--schema={schema}" for schema in schemas),
+                       tuple(sorted(expected_tables)), migrated, namespace_entries)

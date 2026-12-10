@@ -1,0 +1,110 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${FIXTURE_POSTGRES:?Use checks.mjs}
+      FIXTURE_REST: ${FIXTURE_REST:?Use checks.mjs}
+      FIXTURE_PROPOSAL: ${FIXTURE_PROPOSAL:?Use checks.mjs}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres, -h, 127.0.0.1]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+  rest:
+    image: postgrest/postgrest:v12.2.12
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${FIXTURE_REST:?Use checks.mjs}@db:5432/postgres
+      PGRST_DB_SCHEMAS: fulbo_parejo
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${FIXTURE_JWT:?Use checks.mjs}
+    networks:
+      default:
+        aliases: [rest.railway.internal]
+  auth:
+    image: node:24-bookworm
+    user: node
+    command: [node, /fixture/local-auth.mjs]
+    environment:
+      FIXTURE_JWT: ${FIXTURE_JWT:?Use checks.mjs}
+      FIXTURE_SERVICE: ${FIXTURE_SERVICE:?Use checks.mjs}
+    volumes:
+      - ${FIXTURE_SOURCE:?Use checks.mjs}/local-auth.mjs:/fixture/local-auth.mjs:ro
+    networks:
+      default:
+        aliases: [auth.railway.internal]
+  proposal:
+    image: ${FIXTURE_PROPOSAL_IMAGE:?Use checks.mjs}
+    environment:
+      AUTH_USER_URL: http://auth.railway.internal:9999/user
+      MATCH_PROPOSAL_DATABASE_URL: postgres://fulbo_match_proposal:${FIXTURE_PROPOSAL:?Use checks.mjs}@db:5432/postgres
+    networks:
+      default:
+        aliases: [match-proposals.railway.internal]
+  metrics:
+    image: ${FIXTURE_METRICS_IMAGE:?Use checks.mjs}
+    environment:
+      SUPABASE_URL: http://api:8080
+      SUPABASE_ANON_KEY: ${FIXTURE_ANON:?Use checks.mjs}
+      SUPABASE_SERVICE_ROLE_KEY: ${FIXTURE_SERVICE:?Use checks.mjs}
+    networks:
+      default:
+        aliases: [admin-metrics.railway.internal]
+  api:
+    image: caddy:2.10.2-alpine
+    environment:
+      ANON_KEY: ${FIXTURE_ANON:?Use checks.mjs}
+      SERVICE_ROLE_KEY: ${FIXTURE_SERVICE:?Use checks.mjs}
+    volumes:
+      - ${FIXTURE_SOURCE:?Use checks.mjs}/infra/railway/Caddyfile.api:/etc/caddy/Caddyfile:ro
+  web:
+    image: caddy:2.10.2-alpine
+    networks: [default, ingress]
+    configs:
+      - source: fixture_web
+        target: /etc/caddy/Caddyfile
+    volumes:
+      - ${FIXTURE_SOURCE:?Use checks.mjs}/dist:/srv:ro
+    ports:
+      - target: 8080
+        host_ip: 127.0.0.1
+
+configs:
+  fixture_web:
+    content: |
+      {
+        admin off
+        auto_https off
+      }
+      :8080 {
+        @loopback host 127.0.0.1
+        handle @loopback {
+          handle /__fixture* {
+            reverse_proxy auth:9999
+          }
+          @authAdmin path /auth/v1/admin /auth/v1/admin/*
+          handle @authAdmin {
+            respond "Not found" 404
+          }
+          @api path /auth/v1/* /rest/v1/* /functions/v1/*
+          handle @api {
+            reverse_proxy api:8080
+          }
+          handle {
+            header Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self';"
+            root * /srv
+            try_files {path} /index.html
+            file_server
+          }
+        }
+        handle {
+          respond "Loopback host required" 403
+        }
+      }
+
+networks:
+  default:
+    internal: true
+  ingress: {}

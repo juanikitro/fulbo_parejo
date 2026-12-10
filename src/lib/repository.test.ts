@@ -1,5 +1,34 @@
-import { describe, expect, it } from 'vitest'
-import { latestPlayerOffsets, toChemistryHistory, toHistoryEntries, toHistoryPage, toPlayerMatchHistoryEntries, type HistoryEntry } from './repository'
+import { describe, expect, it, vi } from 'vitest'
+import { createPlayer, latestPlayerOffsets, loadPlayers, toChemistryHistory, toHistoryEntries, toHistoryPage, toPlayerMatchHistoryEntries, updatePlayer, type HistoryEntry } from './repository'
+
+const { from, rpc } = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn() }))
+vi.mock('./supabase', () => ({ supabase: { from, rpc } }))
+
+it('selects, creates and clears the secondary position through the player repository', async () => {
+  const row = { id: 'p1', name: 'Ana', base_rating: 6, learned_rating: 6, elo_seed: 6, preferred_position: 'DFC', secondary_position: 'PO', icon: '⚽', color: '#000', archived_at: null }
+  const read = vi.fn().mockReturnValue({ eq: () => ({ order: () => ({ order: () => ({ data: [row] }) }) }) })
+  const create = vi.fn().mockReturnValue({ select: () => ({ single: () => ({ data: row }) }) })
+  rpc.mockReturnValueOnce({ single: () => ({ data: row }) })
+    .mockReturnValueOnce({ single: () => ({ data: { ...row, secondary_position: null, base_rating: 8, learned_rating: 9 } }) })
+  from.mockReturnValue({ select: read, insert: create })
+  const player = { name: 'Ana', baseRating: 6, learnedRating: 6, eloSeed: 6, preferredPosition: 'DFC' as const, icon: '⚽', color: '#000' }
+
+  expect((await loadPlayers('r1'))[0].secondaryPosition).toBe('PO')
+  expect(read.mock.calls[0][0].split(',')).toContain('secondary_position')
+  expect((await createPlayer('r1', { ...player, secondaryPosition: 'PO' })).secondaryPosition).toBe('PO')
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ roster_id: 'r1', secondary_position: 'PO' }))
+  expect((await updatePlayer('p1', { ...player, baseRating: null })).secondaryPosition).toBe('PO')
+  expect(rpc).toHaveBeenNthCalledWith(1, 'update_roster_player', {
+    p_player_id: 'p1', p_name: 'Ana', p_base_rating: null, p_preferred_position: 'DFC', p_icon: '⚽', p_color: '#000',
+  })
+  const updated = await updatePlayer('p1', { ...player, baseRating: 8, secondaryPosition: null })
+  expect(rpc).toHaveBeenNthCalledWith(2, 'update_roster_player', {
+    p_player_id: 'p1', p_name: 'Ana', p_base_rating: 8, p_preferred_position: 'DFC', p_icon: '⚽', p_color: '#000',
+    p_secondary_position: null, p_set_secondary_position: true,
+  })
+  expect(updated).toMatchObject({ baseRating: 8, learnedRating: 9 })
+  expect(updated.secondaryPosition).toBeUndefined()
+})
 
 describe('toHistoryEntries', () => {
   it('keeps a completed match when Supabase embeds its one-to-one result as an object', () => {
@@ -69,6 +98,16 @@ describe('toChemistryHistory', () => {
 })
 
 describe('toPlayerMatchHistoryEntries', () => {
+  it('distinguishes a known zero from an unknown goal count', () => {
+    const matches = { created_at: '2026-07-30T13:00:00.000Z', match_results: { outcome: 'draw' as const, goal_difference: null } }
+    const base = { team: 1 as const, rating_offset: '0', performance_rating: 0 as const, matches }
+    const entries = toPlayerMatchHistoryEntries([
+      { ...base, match_id: 'match-a', goals: 0 },
+      { ...base, match_id: 'match-b', goals: null },
+    ] as Parameters<typeof toPlayerMatchHistoryEntries>[0])
+    expect(entries.map(({ id, goals }) => [id, goals])).toEqual([['match-b', null], ['match-a', 0]])
+  })
+
   it('maps the result from the participant team and sorts newest first', () => {
     expect(toPlayerMatchHistoryEntries([{
       match_id: 'old', team: 2, rating_offset: '-0.12', performance_rating: 2,

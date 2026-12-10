@@ -20,10 +20,18 @@ Para verificar la imagen y ejecutar la regresión sin servicios reales, desde la
 ```powershell
 $image = docker build --quiet --file infra/railway/Dockerfile.backup .
 if ($LASTEXITCODE -ne 0) { throw "Falló el build de backup" }
-tar -C infra/railway -cf - backup.py test_backup.py | docker run --rm -i --network none --entrypoint sh $image -ec 'mkdir /work; tar -xf - -C /work; cd /work; pg_isready --version; python3 -B -m unittest discover -v'
+tar -C infra/railway -cf - archive_contract.py backup.py restore.py test_backup.py test_restore.py | docker run --rm -i --network none --entrypoint sh $image -ec 'mkdir /work; tar -xf - -C /work; cd /work; pg_isready --version; python3 -B -m unittest discover -v'
 ```
 
 En un despliegue autorizado, comprueba el primer cron de las 06:00 UTC y los dos siguientes. Busca `ENCRYPTED_BACKUP_ROUNDTRIP_OK` con marca de tiempo nueva; si no aparece en 26 horas, avisa. No uses únicamente el estado del último deployment. Una verificación de restauración debe ejecutarse por separado, contra un entorno desechable y con permiso para los datos utilizados.
+
+### Línea de tiempo de medias: respaldo y rollback
+
+El respaldo y el restaurador usan el mismo clasificador del TOC. Aceptan el esquema anterior sin cambios o la generación completa con eventos y secuencia de medias, esquema privado y funciones y grants requeridos. Si los controles antes o después de `pg_dump` detectan cualquiera de los cambios, el respaldo exige la generación completa. Si falta parte de una migración, reintenta después de aplicar ambas: no se sube el archivo incompleto ni se elimina la última copia recuperable.
+
+El restaurador comprueba el TOC antes de escribir. Recupera sólo `auth` y `fulbo_parejo` para una copia anterior a los cambios, y agrega `match_proposal_private` únicamente si el archivo trae las dos migraciones completas. Si la línea de tiempo o el contrato privado están incompletos, o si el destino contiene datos o esos esquemas, no inicia la restauración. Con Auth y los demás escritores detenidos, verifica el inventario RLS completo y los grants privados dentro de la transacción, y compara las filas de eventos y `last_value/is_called` antes de abrir tráfico.
+
+Para la generación nueva, prepara previamente un destino vacío compatible, con las dependencias de PostgreSQL y el rol dedicado `fulbo_match_proposal` con `NOLOGIN` y sin membresías, herencia ni privilegios elevados. Si ya tiene `LOGIN`, el restaurador se detiene antes de escribir. El restaurador no crea roles, activa credenciales ni expone el esquema privado a PostgREST. La activación de la credencial y del servicio se evalúa por separado, después de verificar la restauración. No uses una copia anterior a la migración para revertir una base con actividad nueva: perderías eventos, y el cliente anterior ya no puede escribir las medias directamente. Conserva ambas copias verificadas y valida el procedimiento operativo completo y el plan de reversión antes de abrir tráfico.
 
 ## Orden recomendado de cambios
 

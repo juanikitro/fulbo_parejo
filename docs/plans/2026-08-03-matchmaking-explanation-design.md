@@ -15,3 +15,21 @@ Mostrar el detalle de la propuesta al presionar el delta de medias entre los equ
 ## Validación
 
 Pruebas unitarias para arqueros, posiciones ausentes, convocatoria impar y química insuficiente; `npm run test`, `npm run build` y revisión en viewport móvil y de escritorio.
+
+## Recuperación en Railway
+
+El botón Δ abre un diálogo nativo con salida por cierre o Escape. Δ es la
+diferencia entre **sumas de medias operativas**, no una media nueva. Solo
+se atribuye una decisión a las posiciones o a la química si las ejecuciones
+alternativas cambian el reparto: la comparación ignora colores y orden de
+jugadores, pero incluye la identidad no asignada.
+
+Se oculta la atribución automática si hubo un cambio manual, incluso si se
+volvió al mismo reparto. Para una convocatoria impar se identifica al jugador
+no asignado sin afirmar optimalidad global. Se mantienen los pesos de química
+y los umbrales existentes; el cálculo de evidencia se habilita al pasar el
+tercer argumento y no cambia la salida de los llamadores anteriores.
+
+Las pruebas del dominio verifican química decisiva, evidencia insuficiente,
+reparto no decisivo, cambios manuales y convocatoria impar. El diálogo
+requiere revisión de teclado y pantallas en la integración T5.

@@ -1,30 +1,63 @@
 import type { RosterSummary } from './repository'
+import type { RosterRole } from './rosterAccess'
+
+export async function loadRosterForRole<Manager, Catalog>(
+  loadRole: () => Promise<RosterRole | null>,
+  loadManager: () => Promise<Manager>,
+  loadCatalog: () => Promise<Catalog>,
+) {
+  const role = await loadRole()
+  const confirmRole = async () => {
+    if (await loadRole() !== role) throw new Error('El acceso al plantel cambió. Volvé a abrirlo.')
+  }
+  if (role === 'player') {
+    const catalog = await loadCatalog()
+    await confirmRole()
+    return { role, catalog }
+  }
+  if (role === 'owner' || role === 'technical') {
+    const data = await loadManager()
+    await confirmRole()
+    return { role, data }
+  }
+  throw new Error('Ya no tenés acceso a este plantel.')
+}
 
 export type StartupDeps = {
   acceptInvitation: (token: string) => Promise<string>
   loadAccessibleRosters: () => Promise<RosterSummary[]>
   loadActiveRosterId: () => Promise<string | null | undefined>
   saveActiveRosterId: (rosterId: string) => Promise<void>
-  ensureRoster: () => Promise<string>
+  findExistingRosterId: () => Promise<string | null>
 }
 
-export type StartupRoster = { rosterId: string; rosters: RosterSummary[]; joined: boolean }
+export type StartupRoster = { rosterId: string | null; rosters: RosterSummary[]; joined: boolean }
 
 /**
  * Picks the roster to open on startup: the invited one, else the one the account last opened
  * (stored in roster_preferences), else the account's own or first shared roster.
+ * A successful empty lookup requests onboarding without provisioning a roster.
  */
 export async function resolveStartupRoster(token: string | null, deps: StartupDeps): Promise<StartupRoster> {
   if (token) {
     const rosterId = await deps.acceptInvitation(token)
-    // Remembering is best effort: the roster still opens now, it just will not be preselected next time.
-    await deps.saveActiveRosterId(rosterId).catch(() => undefined)
-    return { rosterId, rosters: await deps.loadAccessibleRosters(), joined: true }
+    const [rosters] = await Promise.all([
+      deps.loadAccessibleRosters(),
+      // Remembering is best effort; acceptance itself already succeeded.
+      deps.saveActiveRosterId(rosterId).catch(() => undefined),
+    ])
+    return { rosterId, rosters, joined: true }
   }
   const [rosters, activeId] = await Promise.all([deps.loadAccessibleRosters(), deps.loadActiveRosterId()])
   if (activeId && rosters.some((roster) => roster.id === activeId)) return { rosterId: activeId, rosters, joined: false }
-  const rosterId = await deps.ensureRoster()
+  const rosterId = await deps.findExistingRosterId()
+  if (!rosterId) {
+    // A roster can disappear between reads; never turn a conflicting snapshot into onboarding.
+    if (rosters.length) throw new Error('No se pudo confirmar el plantel disponible.')
+    return { rosterId: null, rosters, joined: false }
+  }
   const knownRosters = rosters.some((roster) => roster.id === rosterId) ? rosters : await deps.loadAccessibleRosters()
+  if (!knownRosters.some((roster) => roster.id === rosterId)) throw new Error('No se pudo confirmar el plantel disponible.')
   return { rosterId, rosters: knownRosters, joined: false }
 }
 

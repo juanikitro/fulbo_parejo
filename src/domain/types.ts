@@ -24,6 +24,7 @@ export type Player = {
   learnedRating: number
   eloSeed: number
   preferredPosition?: Position
+  secondaryPosition?: Position
   icon: string
   color: string
   archived?: boolean
@@ -42,6 +43,11 @@ export type MatchProposal = {
   balanceGap: number
   goalkeeperCompensation: number
   positionPenalty: number
+  optimizationEvidence?: {
+    arrangementKey: string
+    positionChangedArrangement: boolean
+    chemistryChangedArrangement: boolean
+  }
 }
 
 export const operationalRating = (player: Player) =>

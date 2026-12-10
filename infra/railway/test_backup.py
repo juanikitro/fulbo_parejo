@@ -10,16 +10,13 @@ import unittest
 from unittest.mock import call, Mock, patch
 
 import backup
+import restore
+from test_restore import BASE, MIGRATED, MIGRATED_RLS, toc
 
 
 PRIVATE_HOST = "postgres.railway.internal"
 OLD_BACKUP = "daily/20000101T000000Z-old.tar.gz.aesgcm"
-TABLES = (
-    "admin_users", "match_participants", "match_results", "matches", "players",
-    "roster_access", "roster_invitations", "roster_preferences", "rosters",
-)
-TOC = ("\n".join(f"TABLE DATA fulbo_parejo {name} owner" for name in TABLES)
-       + "\nTABLE DATA auth users owner\n").encode()
+TOC = toc(BASE)
 
 
 class BackupTests(unittest.TestCase):
@@ -32,6 +29,8 @@ class BackupTests(unittest.TestCase):
         self.source_ready = True
         self.probe_result = 0
         self.dump_status = 0
+        self.timeline_statuses = iter((b"f\n", b"f\n"))
+        self.toc = TOC
         self.env = {
             "AWS_ENDPOINT_URL": "https://storage.example.invalid",
             "AWS_DEFAULT_REGION": "test",
@@ -71,7 +70,8 @@ class BackupTests(unittest.TestCase):
             Path(args[args.index("--file") + 1]).write_bytes(b"fixture database archive")
         if name == "pg_dumpall":
             kwargs["stdout"].write(b"fixture roles")
-        return subprocess.CompletedProcess(args, 0, TOC if name == "pg_restore" else b"")
+        output = next(self.timeline_statuses) if name == "psql" else self.toc if name == "pg_restore" else b""
+        return subprocess.CompletedProcess(args, 0, output)
 
     def advance_clock(self, duration):
         self.seconds += duration
@@ -97,7 +97,8 @@ class BackupTests(unittest.TestCase):
 
         self.assertEqual(self.commands, [
             ("pg_isready", "disable"), ("pg_isready", "disable"), ("pg_isready", "disable"),
-            ("pg_dump", "disable"), ("pg_restore", "disable"), ("pg_dumpall", "disable"),
+            ("psql", "disable"), ("pg_dump", "disable"), ("psql", "disable"),
+            ("pg_restore", "disable"), ("pg_dumpall", "disable"),
         ])
         self.assertIn("ENCRYPTED_BACKUP_ROUNDTRIP_OK", self.output.getvalue())
         self.s3.put_object.assert_called_once()
@@ -136,7 +137,7 @@ class BackupTests(unittest.TestCase):
         self.run_backup()
 
         self.assertEqual(self.commands, [
-            ("pg_isready", "disable"), ("pg_dump", "disable"),
+            ("pg_isready", "disable"), ("psql", "disable"), ("pg_dump", "disable"), ("psql", "disable"),
             ("pg_restore", "disable"), ("pg_dumpall", "disable"),
         ])
         self.assertEqual(self.seconds, 0)
@@ -149,7 +150,7 @@ class BackupTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "pg_dump failed with exit code 1"):
             self.run_backup()
 
-        self.assertEqual(self.commands, [("pg_isready", "disable"), ("pg_dump", "disable")])
+        self.assertEqual(self.commands, [("pg_isready", "disable"), ("psql", "disable"), ("pg_dump", "disable")])
         self.s3.put_object.assert_not_called()
         self.s3.delete_object.assert_not_called()
         self.assertNotIn("redact-this", self.output.getvalue())
@@ -160,12 +161,61 @@ class BackupTests(unittest.TestCase):
         self.run_backup()
 
         self.assertEqual(self.commands, [
-            ("pg_dump", "verify-full"), ("pg_restore", "verify-full"),
+            ("psql", "verify-full"), ("pg_dump", "verify-full"), ("psql", "verify-full"),
+            ("pg_restore", "verify-full"),
             ("pg_dumpall", "verify-full"),
         ])
         self.assertIn("ENCRYPTED_BACKUP_ROUNDTRIP_OK", self.output.getvalue())
         self.s3.put_object.assert_called_once()
         self.s3.delete_object.assert_called_once_with(Bucket="backup-test", Key=OLD_BACKUP)
+
+    def test_full_migrated_archive_is_uploaded_and_retained(self):
+        self.timeline_statuses = iter((b"t\n", b"t\n"))
+        self.toc = toc(BASE + MIGRATED + MIGRATED_RLS)
+        self.run_backup()
+        self.s3.put_object.assert_called_once()
+        self.s3.delete_object.assert_called_once_with(Bucket="backup-test", Key=OLD_BACKUP)
+
+    def test_backup_and_restore_reject_same_partial_lineage_before_upload_or_retention(self):
+        full = BASE + MIGRATED + MIGRATED_RLS
+        timeline_only = tuple(entry for entry in full if "match_proposal_private" not in entry
+                              and "get_roster_role" not in entry and "proposal_roster_catalog" not in entry)
+        rejected = {
+            "timeline only": timeline_only,
+            "missing namespace ACL": tuple(entry for entry in full if not entry.startswith("ACL - SCHEMA match_proposal_private ")),
+            "missing function ACL": tuple(entry for entry in full if not entry.startswith("ACL match_proposal_private FUNCTION proposal_inputs(")),
+            "missing exact function": tuple(entry for entry in full if not entry.startswith("FUNCTION match_proposal_private proposal_inputs(")),
+            "wrong function overload": tuple(entry.replace("proposal_inputs(uuid, uuid, uuid[])", "proposal_inputs(uuid, uuid, text[])")
+                                            for entry in full),
+            "missing sequence state": tuple(entry for entry in full if not entry.startswith("SEQUENCE SET ")),
+        }
+        for case, entries in rejected.items():
+            with self.subTest(case=case):
+                self.setUp()
+                self.timeline_statuses = iter((b"t\n", b"t\n"))
+                self.toc = toc(entries)
+                with self.assertRaisesRegex(RuntimeError, "incomplete.*lineage"):
+                    self.run_backup()
+                with self.assertRaisesRegex(RuntimeError, "incomplete.*lineage"):
+                    restore.archive_plan(self.toc)
+                self.s3.put_object.assert_not_called()
+                self.s3.get_paginator.assert_not_called()
+                self.s3.delete_object.assert_not_called()
+                self.assertNotIn("ENCRYPTED_BACKUP_ROUNDTRIP_OK", self.output.getvalue())
+
+    def test_migration_during_dump_preserves_previous_backup_if_archive_has_no_timeline(self):
+        self.timeline_statuses = iter((b"f\n", b"t\n"))
+        with self.assertRaisesRegex(RuntimeError, "incomplete.*lineage"):
+            self.run_backup()
+        self.s3.put_object.assert_not_called()
+        self.s3.delete_object.assert_not_called()
+
+    def test_invalid_encryption_key_stops_before_object_store_or_database(self):
+        self.env["BACKUP_ENCRYPTION_KEY"] = base64.b64encode(bytes(31)).decode()
+        with self.assertRaisesRegex(ValueError, "must encode 32 bytes"):
+            self.run_backup()
+        self.s3.head_bucket.assert_not_called()
+        self.assertEqual(self.commands, [])
 
 
 if __name__ == "__main__":

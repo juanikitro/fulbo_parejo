@@ -1,0 +1,75 @@
+# Disposable validation only: no production connection or credentials.
+services:
+  pg:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: local-pg-fixture
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./bootstrap.sql:/docker-entrypoint-initdb.d/01-bootstrap.sql:ro
+      - ./seed.sql:/seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  auth:
+    image: supabase/gotrue:v2.177.0
+    depends_on:
+      pg:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: http://localhost:9999
+      GOTRUE_SITE_URL: http://localhost:5173
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://postgres:local-pg-fixture@pg:5432/postgres?search_path=auth
+      GOTRUE_DB_NAMESPACE: auth
+      GOTRUE_JWT_SECRET: ${ADMIN_TEST_SECRET:?set an ephemeral fixture secret}
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+    networks:
+      default:
+        aliases: [auth.railway.internal]
+  rest:
+    image: postgrest/postgrest:v12.2.12
+    depends_on:
+      pg:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:local-rest-fixture@pg:5432/postgres
+      PGRST_DB_SCHEMAS: fulbo_parejo
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_MAX_ROWS: 10
+      PGRST_JWT_SECRET: ${ADMIN_TEST_SECRET:?set an ephemeral fixture secret}
+    networks:
+      default:
+        aliases: [rest.railway.internal]
+  admin:
+    image: denoland/deno:2.9.8
+    command: ["run", "--allow-env", "--allow-net", "/fixture/admin-metrics.ts"]
+    environment:
+      SUPABASE_URL: http://gateway:8080
+      SUPABASE_ANON_KEY: ${ADMIN_TEST_ANON:?set the fixture anonymous key}
+      SUPABASE_SERVICE_ROLE_KEY: ${ADMIN_TEST_SERVICE:?set the fixture service key}
+    volumes:
+      - ../../railway/admin-metrics.ts:/fixture/admin-metrics.ts:ro
+    networks:
+      default:
+        aliases: [admin-metrics.railway.internal]
+  gateway:
+    image: caddy:2.10.2-alpine
+    environment:
+      ANON_KEY: ${ADMIN_TEST_ANON:?set the fixture anonymous key}
+      SERVICE_ROLE_KEY: ${ADMIN_TEST_SERVICE:?set the fixture service key}
+    volumes:
+      - ../../railway/Caddyfile.api:/etc/caddy/Caddyfile:ro
+    tmpfs:
+      - /data
+      - /config
+    ports:
+      - '127.0.0.1:${ADMIN_TEST_PORT:-18471}:8080'
