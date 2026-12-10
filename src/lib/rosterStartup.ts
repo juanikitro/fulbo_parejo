@@ -1,4 +1,16 @@
 import type { RosterSummary } from './repository'
+import type { RosterRole } from './rosterAccess'
+
+export async function loadRosterForRole<Manager, Catalog>(
+  loadRole: () => Promise<RosterRole | null>,
+  loadManager: () => Promise<Manager>,
+  loadCatalog: () => Promise<Catalog>,
+) {
+  const role = await loadRole()
+  if (role === 'player') return { role, catalog: await loadCatalog() }
+  if (role === 'owner' || role === 'technical') return { role, data: await loadManager() }
+  throw new Error('Ya no tenés acceso a este plantel.')
+}
 
 export type StartupDeps = {
   acceptInvitation: (token: string) => Promise<string>

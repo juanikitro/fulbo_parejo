@@ -2,6 +2,8 @@ import type { User } from '@supabase/supabase-js'
 import type { ChemistryMatch } from '../domain/chemistry'
 import type { Player, Position, Team } from '../domain/types'
 import type { PerformanceRating, RecordedResult } from '../domain/elo'
+import type { ProposalPlayer } from '../domain/matchProposalContract'
+import type { RosterAccessEntry, RosterRole } from './rosterAccess'
 import { supabase } from './supabase'
 
 type PlayerRow = {
@@ -91,20 +93,43 @@ export async function saveActiveRosterId(userId: string, rosterId: string) {
   if (response.error) throw response.error
 }
 
-export async function isRosterOwner(rosterId: string, userId: string) {
-  const response = await client().from('rosters').select('id').eq('id', rosterId).eq('owner_id', userId).maybeSingle()
+export async function getRosterRole(rosterId: string): Promise<RosterRole | null> {
+  const response = await client().rpc('get_roster_role', { p_roster_id: rosterId })
   if (response.error) throw response.error
-  return Boolean(response.data)
+  return response.data === 'owner' || response.data === 'technical' || response.data === 'player' ? response.data : null
 }
 
-export async function canWriteRoster(rosterId: string) {
-  const response = await client().rpc('can_write_roster', { p_roster_id: rosterId })
+export async function loadProposalCatalog(rosterId: string): Promise<ProposalPlayer[]> {
+  const response = await client().rpc('proposal_roster_catalog', { p_roster_id: rosterId })
   if (response.error) throw response.error
-  return response.data === true
+  return (response.data as (Omit<ProposalPlayer, 'preferredPosition'> & { preferred_position: Position | null })[])
+    .map(({ id, name, icon, color, preferred_position }) => ({ id, name, icon, color, preferredPosition: preferred_position ?? undefined }))
 }
 
-export async function createRosterInvitation(rosterId: string) {
-  const response = await client().rpc('create_roster_invitation', { p_roster_id: rosterId })
+export async function listRosterAccess(rosterId: string): Promise<RosterAccessEntry[]> {
+  const response = await client().rpc('list_roster_access', { p_roster_id: rosterId })
+  if (response.error) throw response.error
+  return (response.data as { user_id: string; display_name: string; access_role: RosterRole }[])
+    .map(({ user_id, display_name, access_role }) => ({ userId: user_id, displayName: display_name, role: access_role }))
+}
+
+export async function updateRosterAccessRole(rosterId: string, userId: string, role: Exclude<RosterRole, 'owner'>) {
+  const response = await client().rpc('update_roster_access_role', { p_roster_id: rosterId, p_user_id: userId, p_role: role })
+  if (response.error) throw response.error
+}
+
+export async function removeRosterAccess(rosterId: string, userId: string) {
+  const response = await client().rpc('remove_roster_access', { p_roster_id: rosterId, p_user_id: userId })
+  if (response.error) throw response.error
+}
+
+export async function transferRosterOwnership(rosterId: string, userId: string) {
+  const response = await client().rpc('transfer_roster_ownership', { p_roster_id: rosterId, p_new_owner_id: userId })
+  if (response.error) throw response.error
+}
+
+export async function createRosterInvitation(rosterId: string, role: Exclude<RosterRole, 'owner'> = 'player') {
+  const response = await client().rpc('create_roster_invitation', { p_roster_id: rosterId, p_role: role })
   if (response.error) throw response.error
   const row = (response.data as Array<{ token: string; expires_at: string }>)[0]
   if (!row) throw new Error('No se pudo crear la invitación.')

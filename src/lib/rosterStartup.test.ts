@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { clearPendingInvite, readInviteToken, rememberPendingInvite, resolveStartupRoster, type StartupDeps } from './rosterStartup'
+import { clearPendingInvite, readInviteToken, rememberPendingInvite, resolveStartupRoster, loadRosterForRole, type StartupDeps } from './rosterStartup'
 
 const own = { id: 'own', name: 'Mi plantel', ownerId: 'friend' }
 const shared = { id: 'shared', name: 'Fútbol de los lunes', ownerId: 'owner' }
@@ -53,6 +53,30 @@ describe('resolveStartupRoster', () => {
     const d = deps({ saveActiveRosterId: vi.fn().mockRejectedValue(new Error('offline')) })
 
     await expect(resolveStartupRoster('token', d)).resolves.toMatchObject({ rosterId: 'shared', joined: true })
+  })
+})
+
+describe('opening a roster by role', () => {
+  const manager = vi.fn(() => Promise.resolve({ players: ['private'] }))
+  const proposal = vi.fn(() => Promise.resolve([{ id: 'one', name: 'Ana' }]))
+
+  it('fetches only the proposal catalog for a player account', async () => {
+    await expect(loadRosterForRole(() => Promise.resolve('player'), manager, proposal))
+      .resolves.toEqual({ role: 'player', catalog: [{ id: 'one', name: 'Ana' }] })
+    expect(manager).not.toHaveBeenCalled()
+  })
+
+  it('retains manager data for the technical role', async () => {
+    await expect(loadRosterForRole(() => Promise.resolve('technical'), manager, proposal))
+      .resolves.toEqual({ role: 'technical', data: { players: ['private'] } })
+  })
+
+  it('does not load roster data for an unrecognized account', async () => {
+    const denyManager = vi.fn(async () => ({ players: [] }))
+    const denyProposal = vi.fn(async () => [])
+    await expect(loadRosterForRole(() => Promise.resolve(null), denyManager, denyProposal)).rejects.toThrow()
+    expect(denyManager).not.toHaveBeenCalled()
+    expect(denyProposal).not.toHaveBeenCalled()
   })
 })
 

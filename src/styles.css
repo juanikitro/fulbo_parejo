@@ -265,3 +265,19 @@ html[data-theme='dark'] .player-goals-field input { background: #17291b; border-
 .player-chemistry-panel li div { display: grid; overflow-wrap: anywhere; }
 .chemistry-avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; }
 html[data-theme='dark'] .player-chemistry-panel li { border-color: #3c5142; }
+.roster-access-dialog { width: min(100%, 430px); max-height: min(88dvh, 600px); overflow-y: auto; }
+.roster-access-content, .roster-access-content section, .roster-access-list { display: grid; gap: 8px; }
+.roster-access-content { gap: 15px; }
+.roster-access-content h3 { margin: 0; font-size: 14px; }
+.roster-access-list { margin: 0; padding: 0; list-style: none; }
+.roster-access-person { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0; padding: 10px 11px; border: 1px solid #e0dccb; border-radius: 10px; background: #fffdf5; }
+.roster-access-person > div:first-child { display: grid; min-width: 0; gap: 3px; overflow-wrap: anywhere; }
+.roster-access-person small { color: #65715f; font: 800 10px 'DM Mono', monospace; text-transform: uppercase; }
+.roster-access-actions, .roster-invite-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.roster-access-actions button, .roster-invite-actions > button:not(.save-player) { min-height: 40px; border: 1px solid #d9d4bf; border-radius: 8px; padding: 6px 8px; background: #fffdf5; color: #36513f; font-size: 12px; font-weight: 800; }
+.roster-access-actions button:last-child { color: #aa4a35; }
+.roster-invite-actions { margin-top: 15px; }
+.roster-invite-button { flex: 1 1 180px; }
+.team-card .guest-team-heading { margin-bottom: 1rem; font-size: clamp(1rem, 5vw, 1.6rem); }
+html[data-theme='dark'] .roster-access-person { border-color: #3c5142; background: #1b2a20; }
+html[data-theme='dark'] .roster-access-person small { color: #aebdaf; }

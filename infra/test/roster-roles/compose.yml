@@ -1,0 +1,43 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust  # Disposable, unexposed synthetic database only.
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres]
+      interval: 1s
+      timeout: 3s
+      retries: 15
+  auth:
+    profiles: [http]
+    image: node:22-bookworm
+    command:
+      - node
+      - -e
+      - |
+        const accounts = { 'fixture-player': 3, 'fixture-outsider': 4 };
+        require('node:http').createServer((req, res) => {
+          const id = accounts[req.headers.authorization?.replace(/^Bearer /, '')];
+          if (req.url !== '/user' || !id) { res.writeHead(401).end(); return; }
+          res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({
+            id: '10000000-0000-0000-0000-00000000000' + id,
+          }));
+        }).listen(8080);
+  proposal:
+    profiles: [http]
+    build:
+      context: ../../..
+      dockerfile: infra/railway/Dockerfile.match-proposals
+    environment:
+      AUTH_USER_URL: http://auth:8080/user
+      MATCH_PROPOSAL_DATABASE_URL: postgres://fulbo_match_proposal@db:5432/postgres
+    healthcheck:
+      test: [CMD, deno, eval, "if (!(await fetch('http://127.0.0.1:8000/healthz')).ok) Deno.exit(1)"]
+      interval: 2s
+      timeout: 4s
+      retries: 15
+networks:
+  default:
+    internal: true

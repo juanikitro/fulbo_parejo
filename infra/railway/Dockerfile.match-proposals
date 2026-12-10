@@ -1,0 +1,8 @@
+FROM denoland/deno:2.9.8
+WORKDIR /app
+COPY src/domain ./src/domain
+COPY infra/railway/match-proposals.ts ./infra/railway/match-proposals.ts
+RUN deno check --unstable-sloppy-imports infra/railway/match-proposals.ts
+USER deno
+# The PG* keys are defaults read by Postgres.js; the configured URL supplies the identity.
+CMD ["run", "--cached-only", "--unstable-sloppy-imports", "--allow-env=PORT,AUTH_USER_URL,MATCH_PROPOSAL_DATABASE_URL,PGHOST,PGPORT,PGUSER,PGUSERNAME,PGDATABASE,PGPASSWORD,PGAPPNAME,PGSSL,PGSSLNEGOTIATION,PGMAX_LIFETIME,PGMAX_PIPELINE,PGBACKOFF,PGKEEP_ALIVE,PGPREPARE,PGDEBUG,PGFETCH_TYPES,PGPUBLICATIONS,PGTARGET_SESSION_ATTRS,PGTARGETSESSIONATTRS", "--allow-net", "infra/railway/match-proposals.ts"]

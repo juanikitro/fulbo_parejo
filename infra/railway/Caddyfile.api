@@ -32,6 +32,12 @@
             handle /functions/v1/admin-metrics {
                 reverse_proxy admin-metrics.railway.internal:8000
             }
+            handle /functions/v1/match-proposals {
+                request_body {
+                    max_size 4KB
+                }
+                reverse_proxy match-proposals.railway.internal:8000
+            }
             respond "Not found" 404
         }
         respond "Invalid API key" 401

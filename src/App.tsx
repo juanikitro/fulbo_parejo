@@ -8,12 +8,16 @@ import { planGuestMatch as defaultGuestMatchPlanner, projectDraftShare } from '.
 import { addMatchGuest, canRecordMatchProposal, createGuestMatchProposal, type GuestMatchPlanner, type GuestMatchProposal, type MatchGuest } from './domain/matchGuests'
 import { describeMatchProposal } from './domain/matchmakingExplanation'
 import { isGoalkeeper, operationalRating, positions, type MatchProposal, type Player, type Position, type Team } from './domain/types'
+import type { ProposalPlayer } from './domain/matchProposalContract'
 import { playerColors, playerIcons, positionLabel } from './data/catalog'
 import { formatMatchShareText, formatMatchShareTitle, formatSharedPlayerName, formatShareMovement } from './lib/matchShare'
-import { acceptRosterInvitation, canWriteRoster, createPlayer, createRosterInvitation, ensureRoster, isRosterOwner, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, manageMatchHistory, recordMatch, resetPlayerLearning, setArchived, updatePlayer, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
+import { acceptRosterInvitation, createPlayer, createRosterInvitation, ensureRoster, getRosterRole, listRosterAccess, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, loadProposalCatalog, manageMatchHistory, recordMatch, resetPlayerLearning, removeRosterAccess, setArchived, transferRosterOwnership, updatePlayer, updateRosterAccessRole, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
 import { authErrorMessage } from './lib/authCallback'
 import { isTransientError, retry } from './lib/retry'
-import { browserStorage, clearPendingInvite, readInviteToken, rememberPendingInvite, resolveStartupRoster, type StartupDeps, type StartupRoster } from './lib/rosterStartup'
+import { browserStorage, clearPendingInvite, loadRosterForRole, readInviteToken, rememberPendingInvite, resolveStartupRoster, type StartupDeps, type StartupRoster } from './lib/rosterStartup'
+import { canInviteRole, canManageRosterAccess, generateWhatsAppInvitation, runOnce, type RosterAccessEntry, type RosterRole } from './lib/rosterAccess'
+import GuestMatchTab from './views/GuestMatchTab'
+import RosterAccessDialog from './views/RosterAccessDialog'
 import RosterSwitcher from './views/RosterSwitcher'
 import MatchGuestEditor from './views/MatchGuestEditor'
 import { signInWithGoogle, signOut, supabase } from './lib/supabase'
@@ -304,67 +308,10 @@ type AppGuestMatchPlanner = (...args: [...Parameters<GuestMatchPlanner>, PairChe
 
 export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { planGuestMatch?: AppGuestMatchPlanner }) {
   const configured = Boolean(supabase)
-  const [tab, setTab] = useState<Tab>('match')
   const [themePreference, setThemePreference] = useState<ThemePreference>(loadThemePreference)
   const [sessionReady, setSessionReady] = useState(!configured)
   const [userId, setUserId] = useState<string | null>(null)
-  const [rosterLoading, setRosterLoading] = useState(configured)
-  const [rosterId, setRosterId] = useState<string | null>(null)
-  const [rosters, setRosters] = useState<RosterSummary[]>([])
-  const [isOwner, setIsOwner] = useState(false)
-  const [canManageRatings, setCanManageRatings] = useState(false)
-  const [players, setPlayers] = useState<Player[]>([])
-  const [latestOffsets, setLatestOffsets] = useState(new Map<string, number>())
-  const [chemistryPairs, setChemistryPairs] = useState<ChemistryPair[]>([])
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [guests, setGuests] = useState<MatchGuest[]>([])
-  const [guestProposal, setGuestProposal] = useState<GuestMatchProposal | null>(null)
-  const [teamSwapOpen, setTeamSwapOpen] = useState(false)
-  const [proposal, setProposal] = useState<MatchProposal | null>(null)
-  const [balancedProposal, setBalancedProposal] = useState<MatchProposal | null>(null)
-  const [customMode, setCustomMode] = useState(false)
-  const [manualSelection, setManualSelection] = useState<{ playerId: string; team: 'teamOne' | 'teamTwo' } | null>(null)
-  const [history, setHistory] = useState<HistoryEntry[]>([])
-  const [historyHasMore, setHistoryHasMore] = useState(false)
-  const [historyLoadingMore, setHistoryLoadingMore] = useState(false)
-  const [draft, setDraft] = useState(blankDraft)
-  const [editorOpen, setEditorOpen] = useState(false)
-  const [editingPlayer, setEditingPlayer] = useState<Player | null>(null)
-  const [pendingResult, setPendingResult] = useState<RecordedResult | null>(null)
-  const [editingHistory, setEditingHistory] = useState<HistoryEntry | null>(null)
-  const [historyResult, setHistoryResult] = useState<RecordedResult>('draw')
-  const [goalDifference, setGoalDifference] = useState('')
-  const [performanceRatings, setPerformanceRatings] = useState<Map<string, PerformanceRating>>(new Map())
-  const [goalDrafts, setGoalDrafts] = useState<ReadonlyMap<string, string>>(new Map())
-  const [detailPlayer, setDetailPlayer] = useState<Player | null>(null)
-  const [playerMatchHistory, setPlayerMatchHistory] = useState<PlayerMatchHistoryEntry[]>([])
-  const [playerHistoryLoading, setPlayerHistoryLoading] = useState(false)
-  const [playerHistoryError, setPlayerHistoryError] = useState<string | null>(null)
-  const detailRequest = useRef(0)
-  const rosterGeneration = useRef(0)
-  const authenticatedUserId = useRef<string | null>(null)
-  const [ratingInfoOpen, setRatingInfoOpen] = useState(false)
-  const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
-
-  const discardProposal = useCallback(() => {
-    setGuestProposal(null); setProposal(null); setBalancedProposal(null)
-    setCustomMode(false); setManualSelection(null); setTeamSwapOpen(false); setPendingResult(null)
-    setGoalDifference(''); setPerformanceRatings(new Map()); setGoalDrafts(new Map())
-  }, [])
-  const closePlayerDetail = useCallback(() => {
-    detailRequest.current += 1
-    setDetailPlayer(null); setPlayerMatchHistory([]); setPlayerHistoryError(null); setPlayerHistoryLoading(false)
-  }, [])
-  const clearRosterScope = useCallback(() => {
-    rosterGeneration.current += 1
-    discardProposal()
-    closePlayerDetail()
-    setSelected(new Set()); setGuests([]); setIsOwner(false); setCanManageRatings(false)
-    setPlayers([]); setLatestOffsets(new Map()); setChemistryPairs([]); setHistory([]); setHistoryHasMore(false)
-    setHistoryLoadingMore(false); setEditorOpen(false); setEditingPlayer(null); setDraft(blankDraft)
-    setEditingHistory(null); setRatingInfoOpen(false); setTab('match'); setSaving(false)
-  }, [closePlayerDetail, discardProposal])
 
   useEffect(() => {
     if (!message) return
@@ -396,26 +343,122 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { pla
     const db = supabase
     if (!db) return
     let live = true
+    let authEventReceived = false
     const sync = (id: string | null) => {
       if (!live) return
-      if (authenticatedUserId.current !== id) {
-        setRosterLoading(Boolean(id))
-        clearRosterScope()
-        setRosterId(null); setRosters([]); setMessage(null)
-      }
-      authenticatedUserId.current = id
       setUserId(id)
       setSessionReady(true)
     }
-    db.auth.getSession().then(({ data }) => sync(data.session?.user.id ?? null))
-    const { data: listener } = db.auth.onAuthStateChange((_event, session) => sync(session?.user.id ?? null))
+    const { data: listener } = db.auth.onAuthStateChange((_event, session) => {
+      authEventReceived = true
+      sync(session?.user.id ?? null)
+    })
+    void db.auth.getSession().then(({ data }) => {
+      if (!authEventReceived) sync(data.session?.user.id ?? null)
+    })
     return () => { live = false; listener.subscription.unsubscribe() }
-  }, [clearRosterScope])
+  }, [])
 
   useEffect(() => {
     const error = authErrorMessage()
     if (error) setMessage(`No se pudo iniciar sesión: ${error}`)
   }, [])
+
+  const login = async () => {
+    if (!configured) { setMessage('Conectá Supabase para usar tu plantel privado: faltan sus variables públicas en este entorno.'); return }
+    rememberPendingInvite(window.location.search, browserStorage())
+    try { await signInWithGoogle() } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo iniciar sesión.') }
+  }
+
+  if (!sessionReady) return <main className="app-shell"><header className="topbar"><h1>Fulbo<em>Parejo</em></h1><ThemeSelector preference={themePreference} onChange={changeThemePreference} /></header><section className="panel"><h2>Cargando tu vestuario…</h2></section></main>
+  if (!userId) return <main className="landing-shell">{message && <NoticeToast message={message} onClose={() => setMessage(null)} />}<Suspense fallback={<TabLoader label="Armando la portada…" />}><LandingPage onLogin={() => void login()} themeControl={<ThemeSelector preference={themePreference} onChange={changeThemePreference} />} /></Suspense></main>
+  return <AuthenticatedApp key={userId} userId={userId} themePreference={themePreference} changeThemePreference={changeThemePreference} planGuestMatch={planGuestMatch} />
+}
+
+function AuthenticatedApp({ userId, themePreference, changeThemePreference, planGuestMatch }: {
+  planGuestMatch: AppGuestMatchPlanner
+  userId: string
+  themePreference: ThemePreference
+  changeThemePreference: (preference: ThemePreference) => void
+}) {
+  const [tab, setTab] = useState<Tab>('match')
+  const [rosterLoading, setRosterLoading] = useState(true)
+  const [rosterId, setRosterId] = useState<string | null>(null)
+  const [rosters, setRosters] = useState<RosterSummary[]>([])
+  const [rosterRole, setRosterRole] = useState<RosterRole | null>(null)
+  const [roleRevision, setRoleRevision] = useState(0)
+  const [proposalCatalog, setProposalCatalog] = useState<ProposalPlayer[]>([])
+  const [accessOpen, setAccessOpen] = useState(false)
+  const [accessRevision, setAccessRevision] = useState(0)
+  const [accessEntries, setAccessEntries] = useState<RosterAccessEntry[]>([])
+  const [accessLoading, setAccessLoading] = useState(false)
+  const [accessLoadError, setAccessLoadError] = useState<string | null>(null)
+  const [accessActionError, setAccessActionError] = useState<string | null>(null)
+  const [inviting, setInviting] = useState(false)
+  const [actionUserId, setActionUserId] = useState<string | null>(null)
+  const accessButton = useRef<HTMLButtonElement>(null)
+  const accessOperation = useRef(false)
+  const activeRoster = useRef<string | null>(null)
+  const rosterGeneration = useRef(0)
+  const [players, setPlayers] = useState<Player[]>([])
+  const [latestOffsets, setLatestOffsets] = useState(new Map<string, number>())
+  const [chemistryPairs, setChemistryPairs] = useState<ChemistryPair[]>([])
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [guests, setGuests] = useState<MatchGuest[]>([])
+  const [guestProposal, setGuestProposal] = useState<GuestMatchProposal | null>(null)
+  const [teamSwapOpen, setTeamSwapOpen] = useState(false)
+  const [proposal, setProposal] = useState<MatchProposal | null>(null)
+  const [balancedProposal, setBalancedProposal] = useState<MatchProposal | null>(null)
+  const [customMode, setCustomMode] = useState(false)
+  const [manualSelection, setManualSelection] = useState<{ playerId: string; team: 'teamOne' | 'teamTwo' } | null>(null)
+  const [history, setHistory] = useState<HistoryEntry[]>([])
+  const [historyHasMore, setHistoryHasMore] = useState(false)
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false)
+  const [draft, setDraft] = useState(blankDraft)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingPlayer, setEditingPlayer] = useState<Player | null>(null)
+  const [pendingResult, setPendingResult] = useState<RecordedResult | null>(null)
+  const [editingHistory, setEditingHistory] = useState<HistoryEntry | null>(null)
+  const [historyResult, setHistoryResult] = useState<RecordedResult>('draw')
+  const [goalDifference, setGoalDifference] = useState('')
+  const [performanceRatings, setPerformanceRatings] = useState<Map<string, PerformanceRating>>(new Map())
+  const [goalDrafts, setGoalDrafts] = useState<ReadonlyMap<string, string>>(new Map())
+  const [detailPlayer, setDetailPlayer] = useState<Player | null>(null)
+  const [playerMatchHistory, setPlayerMatchHistory] = useState<PlayerMatchHistoryEntry[]>([])
+  const [playerHistoryLoading, setPlayerHistoryLoading] = useState(false)
+  const [playerHistoryError, setPlayerHistoryError] = useState<string | null>(null)
+  const detailRequest = useRef(0)
+  const [ratingInfoOpen, setRatingInfoOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+
+  const canManageRatings = rosterRole === 'owner' || rosterRole === 'technical'
+
+  const discardProposal = useCallback(() => {
+    setGuestProposal(null); setProposal(null); setBalancedProposal(null)
+    setCustomMode(false); setManualSelection(null); setTeamSwapOpen(false); setPendingResult(null)
+    setGoalDifference(''); setPerformanceRatings(new Map()); setGoalDrafts(new Map())
+  }, [])
+  const closePlayerDetail = useCallback(() => {
+    detailRequest.current += 1
+    setDetailPlayer(null); setPlayerMatchHistory([]); setPlayerHistoryError(null); setPlayerHistoryLoading(false)
+  }, [])
+  const clearRosterScope = useCallback(() => {
+    rosterGeneration.current += 1
+    discardProposal()
+    closePlayerDetail()
+    setSelected(new Set()); setGuests([]); setRosterRole(null); setProposalCatalog([])
+    setPlayers([]); setLatestOffsets(new Map()); setChemistryPairs([]); setHistory([]); setHistoryHasMore(false)
+    setHistoryLoadingMore(false); setEditorOpen(false); setEditingPlayer(null); setDraft(blankDraft)
+    setRosterLoading(true); setAccessOpen(false); setAccessEntries([]); setAccessLoadError(null); setAccessActionError(null)
+    setEditingHistory(null); setRatingInfoOpen(false); setTab('match'); setSaving(false)
+  }, [closePlayerDetail, discardProposal])
+
+  useEffect(() => {
+    if (!message) return
+    const timeout = window.setTimeout(() => setMessage(null), 5000)
+    return () => window.clearTimeout(timeout)
+  }, [message])
 
   useEffect(() => {
     const db = supabase
@@ -429,7 +472,8 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { pla
           if (error) throw error
           return data.user
         }, rosterLoadRetry)
-        if (!user) return
+        if (!live) return
+        if (!user || user.id !== userId) { setRosterLoading(false); return }
         const deps: StartupDeps = {
           // Accepting an invitation is a write that may have applied despite a network failure, so it runs once.
           acceptInvitation: acceptRosterInvitation,
@@ -448,14 +492,15 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { pla
           if (live) setMessage(error instanceof Error ? error.message : 'No se pudo aceptar la invitación.')
           startup = await resolveStartupRoster(null, deps)
         } finally {
-          if (token) { clearPendingInvite(browserStorage()); window.history.replaceState({}, '', window.location.pathname) }
+          if (token && live) { clearPendingInvite(browserStorage()); window.history.replaceState({}, '', window.location.pathname) }
         }
-        if (live) { setRosters(startup.rosters); setRosterId(startup.rosterId); if (startup.joined) setMessage('Te sumaste al plantel compartido.') }
-      } catch (error) { if (live) setMessage(error instanceof Error ? error.message : 'No se pudo cargar tu plantel.') }
-      finally { if (live) setRosterLoading(false) }
+        if (live) { activeRoster.current = startup.rosterId; setRosters(startup.rosters); setRosterId(startup.rosterId); if (startup.joined) setMessage('Te sumaste al plantel compartido.') }
+      } catch (error) {
+        if (live) { setRosterLoading(false); setMessage(error instanceof Error ? error.message : 'No se pudo cargar tu plantel.') }
+      }
     }
     void initializeRoster()
-    return () => { live = false }
+    return () => { live = false; rosterGeneration.current += 1; detailRequest.current += 1 }
   }, [userId])
 
   useEffect(() => {
@@ -467,27 +512,41 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { pla
     const load = async () => {
       setRosterLoading(true)
       try {
-        const [loadedPlayers, owner, canManage] = await retry(() => Promise.all([
-          loadPlayers(rosterId), isRosterOwner(rosterId, userId), canWriteRoster(rosterId),
-        ]), rosterLoadRetry)
+        const scope = await retry(() => loadRosterForRole(
+          () => getRosterRole(rosterId),
+          () => Promise.all([loadPlayers(rosterId), loadHistory(rosterId), loadLatestPlayerOffsets(rosterId), loadChemistryHistory(rosterId)]),
+          () => loadProposalCatalog(rosterId),
+        ), rosterLoadRetry)
         if (!isCurrent()) return
-        // T5B replaces the legacy full player read for basic-role accounts with the safe lineup contract.
-        // Until then, never load the new detail and history data without a positive manager capability.
-        if (canManage) {
-          const [loadedHistory, loadedOffsets, loadedChemistry] = await retry(() => Promise.all([
-            loadHistory(rosterId), loadLatestPlayerOffsets(rosterId), loadChemistryHistory(rosterId),
-          ]), rosterLoadRetry)
-          if (!isCurrent()) return
-          setHistory(loadedHistory.entries); setHistoryHasMore(loadedHistory.hasMore)
-          setLatestOffsets(loadedOffsets); setChemistryPairs(chemistryPairsFromHistory(loadedChemistry))
+        setRosterRole(scope.role)
+        if (scope.role === 'player') setProposalCatalog(scope.catalog)
+        else {
+          const [loadedPlayers, loadedHistory, loadedOffsets, loadedChemistry] = scope.data
+          setPlayers(loadedPlayers); setLatestOffsets(loadedOffsets); setChemistryPairs(chemistryPairsFromHistory(loadedChemistry)); setHistory(loadedHistory.entries); setHistoryHasMore(loadedHistory.hasMore)
         }
-        setIsOwner(owner); setCanManageRatings(canManage); setPlayers(loadedPlayers)
       } catch (error) { if (isCurrent()) setMessage(error instanceof Error ? error.message : 'No se pudo cargar tu plantel.') }
       finally { if (isCurrent()) setRosterLoading(false) }
     }
     void load()
     return () => { live = false }
-  }, [rosterId, userId])
+  }, [rosterId, roleRevision, userId])
+
+  useEffect(() => {
+    if (!rosterId || !rosterRole) return
+    let live = true
+    const recheck = async () => {
+      if (document.visibilityState === 'hidden') return
+      try {
+        const latest = await getRosterRole(rosterId)
+        if (live && activeRoster.current === rosterId && latest !== rosterRole) {
+          clearRosterScope()
+          setRoleRevision((revision) => revision + 1)
+        }
+      } catch { /* The current grant is checked by the backend on every new operation. */ }
+    }
+    window.addEventListener('focus', recheck)
+    return () => { live = false; window.removeEventListener('focus', recheck) }
+  }, [rosterId, rosterRole, clearRosterScope])
 
   const active = players.filter((player) => !player.archived)
   const selectedPlayers = players.filter((player) => selected.has(player.id) && !player.archived)
@@ -518,7 +577,7 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { pla
   const selectRoster = (nextRosterId: string) => {
     if (nextRosterId === rosterId) return
     if ((selected.size > 0 || guests.length > 0 || match) && !window.confirm('¿Cambiar de plantel? Se descartan la convocatoria y los equipos armados.')) return
-    clearRosterScope(); setRosterLoading(true); setRosterId(nextRosterId)
+    clearRosterScope(); activeRoster.current = nextRosterId; setRosterId(nextRosterId)
     if (userId) void saveActiveRosterId(userId, nextRosterId).catch(() => setMessage('No pudimos recordar este plantel para tu próximo ingreso.'))
   }
   const makeTeams = () => {
@@ -731,29 +790,73 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { pla
     setSaving(true)
     try { await signOut() } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo cerrar sesión.') } finally { setSaving(false) }
   }
-  const login = async () => {
-    if (!configured) { setMessage('Conectá Supabase para usar tu plantel privado: faltan sus variables públicas en este entorno.'); return }
-    rememberPendingInvite(window.location.search, browserStorage())
-    try { await signInWithGoogle() } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo iniciar sesión.') }
+
+  useEffect(() => {
+    if (!rosterId || !accessOpen || !canManageRosterAccess(rosterRole)) return
+    let live = true
+    setAccessLoading(true)
+    setAccessLoadError(null)
+    void listRosterAccess(rosterId)
+      .then((entries) => { if (live) setAccessEntries(entries) })
+      .catch(() => { if (live) setAccessLoadError('No se pudo consultar quién tiene acceso al plantel.') })
+      .finally(() => { if (live) setAccessLoading(false) })
+    return () => { live = false }
+  }, [rosterId, accessOpen, rosterRole, accessRevision])
+
+  const closeAccess = () => {
+    setAccessOpen(false)
+    setAccessActionError(null)
+    accessButton.current?.focus()
   }
-  const invite = async () => {
-    if (!rosterId) return
-    setSaving(true)
-    try {
-      const invitation = await createRosterInvitation(rosterId)
-      const url = `${window.location.origin}${window.location.pathname}?invite=${invitation.token}`
-      try { await navigator.clipboard.writeText(url); setMessage('Link de invitación copiado. Vence en 7 días y se usa una sola vez.') }
-      catch { window.prompt('Copiá este link de invitación:', url); setMessage('Compartí el link antes de que venza.') }
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo crear la invitación.') } finally { setSaving(false) }
+  const invite = async (role: Exclude<RosterRole, 'owner'>) => {
+    if (!rosterId || !canInviteRole(rosterRole, role)) return
+    await runOnce(accessOperation, async () => {
+      const generation = rosterGeneration.current
+      setInviting(true); setAccessActionError(null)
+      try {
+        await generateWhatsAppInvitation(
+          () => createRosterInvitation(rosterId, role),
+          window.location.origin,
+          window.location.pathname,
+          (url) => { if (generation === rosterGeneration.current) window.location.assign(url) },
+        )
+      } catch {
+        if (generation === rosterGeneration.current) setAccessActionError('No se pudo crear la invitación.')
+      } finally { setInviting(false) }
+    })
+  }
+  const changeAccess = async (entry: RosterAccessEntry, action: 'technical' | 'player' | 'remove' | 'transfer') => {
+    if (!rosterId || rosterRole !== 'owner') return
+    if (action === 'remove' && !window.confirm(`¿Quitar el acceso de ${entry.displayName}?`)) return
+    if (action === 'transfer' && !window.confirm(`¿Transferir la propiedad a ${entry.displayName}? Vas a quedar en el cuerpo técnico.`)) return
+    await runOnce(accessOperation, async () => {
+      const generation = rosterGeneration.current
+      setActionUserId(entry.userId); setAccessActionError(null)
+      try {
+        if (action === 'remove') await removeRosterAccess(rosterId, entry.userId)
+        else if (action === 'transfer') await transferRosterOwnership(rosterId, entry.userId)
+        else await updateRosterAccessRole(rosterId, entry.userId, action)
+        if (generation !== rosterGeneration.current) return
+        if (action === 'transfer') {
+          setRosterRole('technical')
+          setRosters((current) => current.map((roster) => roster.id === rosterId ? { ...roster, ownerId: entry.userId } : roster))
+        }
+        setAccessRevision((revision) => revision + 1)
+      } catch {
+        if (generation === rosterGeneration.current) setAccessActionError('No se pudo actualizar el acceso al plantel.')
+      } finally { setActionUserId(null) }
+    })
   }
   const historyParticipants = editingHistory?.playerOffsets.map((participant) => players.find((player) => player.id === participant.playerId) ?? { id: participant.playerId, name: participant.playerName, icon: '⚽', color: '#879381' }) ?? []
-
-  if (!sessionReady) return <main className="app-shell"><header className="topbar"><h1>Fulbo<em>Parejo</em></h1><ThemeSelector preference={themePreference} onChange={changeThemePreference} /></header><section className="panel"><h2>Cargando tu vestuario…</h2></section></main>
-  if (!userId) return <main className="landing-shell">{message && <NoticeToast message={message} onClose={() => setMessage(null)} />}<Suspense fallback={<TabLoader label="Armando la portada…" />}><LandingPage onLogin={() => void login()} themeControl={<ThemeSelector preference={themePreference} onChange={changeThemePreference} />} /></Suspense></main>
+  const manager = canManageRatings
 
   return <main className="app-shell">
     {message && <NoticeToast message={message} onClose={() => setMessage(null)} />}
-    <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && rosters.length > 1 ? <RosterSwitcher currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading} onSelect={selectRoster} /> : null}</div><div className="header-actions"><SystemHelpButton onOpen={() => setRatingInfoOpen(true)} /><ThemeSelector preference={themePreference} onChange={changeThemePreference} />{isOwner && <button className="invite-button" aria-label="Invitar al plantel" title="Invitar al plantel" disabled={saving} onClick={() => void invite()}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
+    <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && rosters.length > 1 ? <RosterSwitcher currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading || inviting || Boolean(actionUserId)} onSelect={selectRoster} /> : null}</div><div className="header-actions">{manager && <SystemHelpButton onOpen={() => setRatingInfoOpen(true)} />}<ThemeSelector preference={themePreference} onChange={changeThemePreference} />{manager && <button ref={accessButton} type="button" className="invite-button" aria-label="Acceso al plantel" title="Acceso al plantel" aria-haspopup="dialog" disabled={saving} onClick={() => { setAccessLoading(true); setAccessOpen(true) }}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving || inviting || Boolean(actionUserId)} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
+    {rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> :
+      rosterRole === 'player' && rosterId ? <GuestMatchTab key={rosterId} rosterId={rosterId} catalog={proposalCatalog} /> :
+      !manager && <section className="panel"><p>No se pudo abrir el plantel.</p></section>}
+    {manager && <>
     {canManageRatings && tab === 'squad' && <Suspense fallback={<TabLoader />}><SquadTab activePlayers={active} players={players} latestOffsets={latestOffsets} onCreatePlayer={() => openPlayerEditor()} onOpenPlayerDetail={openPlayerDetail} onEditPlayer={openPlayerEditor} onArchivePlayer={archive} onExport={() => downloadJson(players)} /></Suspense>}
     {tab === 'match' && (rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> : <section className="match-flow">
       <section className="panel callup">
@@ -831,7 +934,9 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { pla
     {canManageRatings && detailPlayer && <Suspense fallback={<TabLoader label="Cargando ficha…" />}><PlayerDetail player={players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer} history={playerMatchHistory} loading={playerHistoryLoading} error={playerHistoryError} saving={saving} onReset={() => void resetLearning(detailPlayer)} onClose={closePlayerDetail}
       chemistryPanel={<Suspense fallback={<TabLoader label="Cargando química…" />}><PlayerChemistryPanel playerId={detailPlayer.id} players={players} pairs={chemistryPairs} /></Suspense>} /></Suspense>}
     {ratingInfoOpen && <RatingInfo onClose={() => setRatingInfoOpen(false)} />}
+    {accessOpen && <RosterAccessDialog actorRole={rosterRole} entries={accessEntries} loading={accessLoading} loadError={accessLoadError} inviteError={accessActionError} inviting={inviting} actionUserId={actionUserId} onClose={closeAccess} onInvite={(role) => void invite(role)} onChangeRole={(entry, role) => void changeAccess(entry, role)} onRemove={(entry) => void changeAccess(entry, 'remove')} onTransfer={(entry) => void changeAccess(entry, 'transfer')} />}
+    <nav className="bottom-nav">{([['squad', '👥', 'Plantel'], ['match', '⚽', 'Nuevo partido'], ['history', '📋', 'Historial']] as const).map(([key, icon, label]) => <button className={tab === key ? 'active' : ''} key={key} onClick={() => setTab(key)}><span>{icon}</span>{label}</button>)}</nav>
+    </>}
     <footer className="cafecito-support"><a href="https://cafecito.app/juanikitro" rel="noopener noreferrer" target="_blank">☕ <span>Doname un cafecito</span><span aria-hidden="true">↗</span></a></footer>
-    <nav className="bottom-nav">{([['squad', '👥', 'Plantel'], ['match', '⚽', 'Nuevo partido'], ['history', '📋', 'Historial']] as const).filter(([key]) => canManageRatings || key === 'match').map(([key, icon, label]) => <button className={tab === key ? 'active' : ''} key={key} onClick={() => setTab(key)}><span>{icon}</span>{label}</button>)}</nav>
   </main>
 }
