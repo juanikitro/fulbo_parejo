@@ -22,6 +22,7 @@ import GuestMatchTab from './views/GuestMatchTab'
 import RosterAccessDialog from './views/RosterAccessDialog'
 import RosterSwitcher from './views/RosterSwitcher'
 import MatchGuestEditor from './views/MatchGuestEditor'
+import InstallPrompt, { InstallAppButton, useInstallPrompt } from './views/InstallPrompt'
 import { signInWithGoogle, signOut, supabase } from './lib/supabase'
 
 const SquadTab = lazy(() => import('./views/SquadTab'))
@@ -385,6 +386,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   themePreference: ThemePreference
   changeThemePreference: (preference: ThemePreference) => void
 }) {
+  const installPrompt = useInstallPrompt(userId)
   const [tab, setTab] = useState<Tab>('match')
   const [rosterLoading, setRosterLoading] = useState(true)
   const [rosterId, setRosterId] = useState<string | null>(null)
@@ -887,7 +889,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
 
   return <main className="app-shell">
     {message && <NoticeToast message={message} onClose={() => setMessage(null)} />}
-    <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && rosters.length > 1 ? <RosterSwitcher currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading || inviting || Boolean(actionUserId)} onSelect={selectRoster} /> : null}</div><div className="header-actions">{manager && <SystemHelpButton onOpen={() => setRatingInfoOpen(true)} />}<ThemeSelector preference={themePreference} onChange={changeThemePreference} />{manager && <button ref={accessButton} type="button" className="invite-button" aria-label="Acceso al plantel" title="Acceso al plantel" aria-haspopup="dialog" disabled={saving} onClick={() => { setAccessLoading(true); setAccessOpen(true) }}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving || inviting || Boolean(actionUserId)} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
+    <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && rosters.length > 1 ? <RosterSwitcher currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading || inviting || Boolean(actionUserId)} onSelect={selectRoster} /> : null}</div><div className="header-actions">{installPrompt.canOpen && <InstallAppButton onOpen={installPrompt.openManually} />}{manager && <SystemHelpButton onOpen={() => setRatingInfoOpen(true)} />}<ThemeSelector preference={themePreference} onChange={changeThemePreference} />{manager && <button ref={accessButton} type="button" className="invite-button" aria-label="Acceso al plantel" title="Acceso al plantel" aria-haspopup="dialog" disabled={saving} onClick={() => { setAccessLoading(true); setAccessOpen(true) }}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving || inviting || Boolean(actionUserId)} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
+    {installPrompt.open && <InstallPrompt onDismiss={installPrompt.dismiss} />}
     {rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> :
       rosterRole === 'player' && rosterId ? <GuestMatchTab key={rosterId} rosterId={rosterId} catalog={proposalCatalog} /> :
       !manager && <section className="panel"><p>No se pudo abrir el plantel.</p></section>}
