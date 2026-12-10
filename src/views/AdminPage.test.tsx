@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { AdminSummary } from '../admin/types'
-import AdminPage, { AdminOverview } from './AdminPage'
+import AdminPage, { AdminDetailItem, AdminOverview } from './AdminPage'
 
 describe('aggregate administrative dashboard', () => {
   it('shows a permission/loading state, never assumed metrics, before a server response', () => {
@@ -31,5 +31,18 @@ describe('aggregate administrative dashboard', () => {
     expect(html).toContain('No disponible')
     expect(html).toContain('No hay actividad persistida')
     expect(html).not.toContain('Detalle protegido')
+  })
+})
+
+describe('admin player detail positions', () => {
+  it.each([
+    ['PO', 'Portero'], ['DFI', 'Lateral izquierdo'], ['DFC', 'Defensor central'], ['DFD', 'Lateral derecho'],
+    ['MC', 'Mediocampista central'], ['MD', 'Mediocampista derecho'], ['MI', 'Mediocampista izquierdo'],
+    ['DC', 'Delantero central'], ['EI', 'Extremo izquierdo'], ['ED', 'Extremo derecho'],
+    ['goalkeeper', 'Arquero'], ['defender', 'Defensor'], ['midfielder', 'Mediocampista'], ['forward', 'Delantero'],
+    [null, 'Sin posición'], ['toString', 'Sin posición'],
+  ])('renders %s as %s', (position, expected) => {
+    const html = renderToStaticMarkup(<AdminDetailItem row={{ label: 'Jugador sintético', position }} />)
+    expect(html).toBe(`<li>Jugador sintético · ${expected}</li>`)
   })
 })

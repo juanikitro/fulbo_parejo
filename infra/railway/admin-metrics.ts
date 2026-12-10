@@ -129,6 +129,17 @@ function period(body: Row) {
   return { preset, from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10), label: preset === "today" ? "Hoy" : `Últimos ${offset + 1} días` };
 }
 
+// This service is built from a single file. Mirror the application's positionLine
+// mapping here while keeping the historical aggregate category keys stable.
+const adminPositionGroups = ["goalkeeper", "defender", "midfielder", "forward"] as const;
+type AdminPositionGroup = typeof adminPositionGroups[number];
+const adminPositionGroup = new Map<unknown, AdminPositionGroup>([
+  ["goalkeeper", "goalkeeper"], ["PO", "goalkeeper"],
+  ["defender", "defender"], ["DFI", "defender"], ["DFC", "defender"], ["DFD", "defender"],
+  ["midfielder", "midfielder"], ["MC", "midfielder"], ["MD", "midfielder"], ["MI", "midfielder"],
+  ["forward", "forward"], ["DC", "forward"], ["EI", "forward"], ["ED", "forward"],
+]);
+
 function makeSummary(data: Awaited<ReturnType<typeof loadSummaryDataset>>, range: NonNullable<ReturnType<typeof period>>) {
   const now = Date.now();
   const resultMatchIds = new Set(data.results.map((result) => result.match_id));
@@ -159,7 +170,13 @@ function makeSummary(data: Awaited<ReturnType<typeof loadSummaryDataset>>, range
   addSeries(matchesCreated, "created_at", "matches");
   addSeries(filtered(data.results, "recorded_at"), "recorded_at", "completed");
   addSeries(filtered(data.invitations, "accepted_at"), "accepted_at", "invitationsAccepted");
-  const positions = ["goalkeeper", "defender", "midfielder", "forward"];
+  const positionCounts: Record<AdminPositionGroup, number> = { goalkeeper: 0, defender: 0, midfielder: 0, forward: 0 };
+  let withoutPosition = 0;
+  for (const player of activePlayers) {
+    const group = adminPositionGroup.get(player.preferred_position);
+    if (group === undefined) withoutPosition += 1;
+    else positionCounts[group] += 1;
+  }
   const performance = ["Muy mal", "Mal", "Normal", "Bien", "Muy bien"].map((label, index) => ({
     label, value: index - 2, count: data.participants.filter((row) => row.performance_rating === index - 2).length,
   }));
@@ -182,7 +199,7 @@ function makeSummary(data: Awaited<ReturnType<typeof loadSummaryDataset>>, range
     adoption: { registered: data.users.length, rosterActivity: data.rosters.length, rosterWithPlayer: playerRosterIds.size, rosterWithMatch: matchRosterIds.size, rosterWithResult: resultRosterIds.size },
     distributions: {
       playersPerRoster: rosterDistribution.map((count, min) => ({ label: min === 6 ? "6 o más" : String(min), count })),
-      positions: positions.map((position) => ({ position, count: activePlayers.filter((player) => player.preferred_position === position).length })), withoutPosition: activePlayers.filter((player) => !player.preferred_position).length,
+      positions: adminPositionGroups.map((position) => ({ position, count: positionCounts[position] })), withoutPosition,
       ratingScale: [10, 100].map((scale) => ({ scale, count: data.matches.filter((match) => number(match.rating_scale) === scale).length })),
       performance,
       results: { withResult: resultMatchIds.size, withoutResult: data.matches.length - resultMatchIds.size, staleConfirmed },

@@ -82,12 +82,18 @@ if (process.argv[2] === 'key') {
     assert.equal(second.hasMore, false)
     assert.equal(new Set([...first.items, ...second.items].map(({ id }) => id)).size, 11)
     const roster = await read('directory-detail', { resource: 'rosters', id: '00000000-0000-4000-8000-000000000001' })
-    assert.ok(roster.groups.some(({ items }) => items.some(({ label }) => label === 'Synthetic secret player')))
+    const positions = Object.fromEntries(roster.groups.find(({ kind }) => kind === 'players').items
+      .map(({ label, position }) => [label, position]))
+    assert.equal(positions['Synthetic secret player'], 'PO')
+    assert.equal(positions.Cora, 'DFC')
+    assert.equal(positions.Dana, 'MC')
+    assert.equal(positions.Emi, 'DC')
     assert.doesNotMatch(JSON.stringify(roster), /96\.31415|learnedRating|elo_seed|token/i)
     const matches = await read('directory', { resource: 'matches', page: 1, status: 'completed', from: '2026-08-01', to: '2026-08-02' })
     assert.equal(matches.items.length, 1)
     const match = await read('directory-detail', { resource: 'matches', id: matches.items[0].id })
     assert.equal(match.groups[0].items[0].label, 'Synthetic secret player')
+    assert.equal(match.groups[0].items[0].position, 'PO')
     assert.match(JSON.stringify(match), /42\.98765/)
     const invitations = await read('directory', { resource: 'invitations', status: 'accepted' })
     assert.equal(invitations.items.length, 1)
@@ -116,7 +122,15 @@ if (process.argv[2] === 'key') {
   }
   assert.equal(summary.kpis.registeredUsers, 4)
   assert.equal(summary.kpis.rosters, 1)
-  assert.equal(summary.kpis.activePlayers, 1)
+  assert.equal(summary.kpis.activePlayers, 10)
+  const wide = process.argv[2] === 'positions-wide'
+  assert.deepEqual(summary.distributions.positions, [
+    { position: 'goalkeeper', count: wide ? 1 : 2 }, { position: 'defender', count: wide ? 3 : 2 },
+    { position: 'midfielder', count: wide ? 3 : 2 }, { position: 'forward', count: wide ? 3 : 2 },
+  ])
+  assert.equal(summary.distributions.withoutPosition, wide ? 0 : 2)
+  assert.equal(summary.distributions.positions.reduce((total, { count }) => total + count, 0)
+    + summary.distributions.withoutPosition, summary.kpis.activePlayers)
   assert.equal(summary.kpis.completedMatches, 1)
   assert.equal(summary.kpis.completionRate, 100)
   assert.equal(summary.distributions.performance.find(({ value }) => value === 0).count, 0)

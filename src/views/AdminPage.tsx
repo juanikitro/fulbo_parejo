@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { AdminRequestError, adminRequest } from '../admin/api'
-import { adminInterval, formatDate, metric, periodOptions, validAdminRange } from '../admin/metrics'
+import { adminInterval, adminPositionLabel, formatDate, metric, periodOptions, validAdminRange } from '../admin/metrics'
 import type { AdminDetailPage, AdminDetailRow, AdminDirectoryPage, AdminDirectoryRow, AdminPageInfo, AdminResource, AdminSummary, PeriodPreset } from '../admin/types'
 
 type Section = 'summary' | 'adoption' | AdminResource
 type Load = { key: string; state: 'ready'; summary: AdminSummary } | { key: string; state: 'denied' | 'error' }
 
-const positionLabel: Record<string, string> = { goalkeeper: 'Arquero', defender: 'Defensor', midfielder: 'Mediocampista', forward: 'Delantero' }
 
 type Definition = AdminSummary['definitions'][number]
 
@@ -123,7 +122,7 @@ function Adoption({ summary }: { summary: AdminSummary }) {
       <section className="panel">
         <p className="eyebrow">JUGADORES</p><h2>Posiciones y rendimiento</h2>
         <ul className="admin-compact-list">
-          {distributions.positions.map(({ position, count }) => <li key={position}>{positionLabel[position]}<b>{metric(count)}</b></li>)}
+          {distributions.positions.map(({ position, count }) => <li key={position}>{adminPositionLabel(position)}<b>{metric(count)}</b></li>)}
           <li>Sin posición<b>{metric(distributions.withoutPosition)}</b></li>
         </ul>
         <h3>Evaluaciones registradas</h3>
@@ -197,13 +196,17 @@ function directoryCopy(row: AdminDirectoryRow): { title: string; lines: string[]
 
 function detailCopy(row: AdminDetailRow) {
   const text = [row.label, row.date ? adminDate(row.date) : null, row.status ? displayStatus(row.status) : null]
-  if ('position' in row) text.push(row.position ? positionLabel[row.position] ?? 'Sin posición' : 'Sin posición')
+  if ('position' in row) text.push(adminPositionLabel(row.position))
   if (row.archived) text.push('Archivado')
   if ('outcome' in row) text.push(row.outcome ? outcomeLabels[row.outcome] ?? 'Resultado registrado' : 'Sin resultado')
   // These two historical values are authorized only in the detail of a specific match.
   if ('ratingOffset' in row) text.push(`Ajuste Elo: ${metric(row.ratingOffset)}`)
   if ('performance' in row) text.push(`Rendimiento: ${metric(row.performance)}`)
   return text.filter(Boolean).join(' · ') || 'Sin dato'
+}
+
+export function AdminDetailItem({ row }: { row: AdminDetailRow }) {
+  return <li>{detailCopy(row)}</li>
 }
 
 function DirectoryDetail({ resource, id, onClose }: { resource: Exclude<AdminResource, 'invitations'>; id: string; onClose: () => void }) {
@@ -230,7 +233,7 @@ function DirectoryDetail({ resource, id, onClose }: { resource: Exclude<AdminRes
         {current.data.title && <p>{current.data.title}</p>}
         <div className="admin-directory-groups">{current.data.groups.map((group) => <section key={group.kind}>
           <h4>{groupLabels[group.kind]}</h4>
-          {group.items.length ? <ul>{group.items.map((item, index) => <li key={index}>{detailCopy(item)}</li>)}</ul> : <p className="muted">Sin registros en esta página.</p>}
+          {group.items.length ? <ul>{group.items.map((item, index) => <AdminDetailItem key={index} row={item} />)}</ul> : <p className="muted">Sin registros en esta página.</p>}
         </section>)}</div>
         <Pager data={current.data} onPage={setPage} label="Páginas del detalle" />
       </>}
