@@ -41,5 +41,10 @@ jobs:
           migration_fingerprint=$(docker run --rm --network none fulbo-migrations:ci python3 /app/infra/railway/migrate.py fingerprint)
           test "$migration_fingerprint" = "$(docker run --rm --network none --entrypoint cat fulbo-web:ci /opt/fulbo/migration-fingerprint)"
 
+      - name: Validate the migration ledger with disposable PostgreSQL
+        run: |
+          docker pull postgres:17-alpine
+          node infra/test/migration-runner/ledger-checks.mjs fulbo-migrations:ci
+
 # Validation only: Railway service settings determine whether deployment is activated.
-# This workflow never changes a database or deploys either image.
+# This workflow uses a disposable database and never deploys either image.
