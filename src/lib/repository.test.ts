@@ -1,5 +1,24 @@
-import { describe, expect, it } from 'vitest'
-import { latestPlayerOffsets, toChemistryHistory, toHistoryEntries, toHistoryPage, toPlayerMatchHistoryEntries, type HistoryEntry } from './repository'
+import { describe, expect, it, vi } from 'vitest'
+import { createPlayer, latestPlayerOffsets, loadPlayers, toChemistryHistory, toHistoryEntries, toHistoryPage, toPlayerMatchHistoryEntries, updatePlayer, type HistoryEntry } from './repository'
+
+const { from } = vi.hoisted(() => ({ from: vi.fn() }))
+vi.mock('./supabase', () => ({ supabase: { from } }))
+
+it('selects, creates and clears the secondary position through the player repository', async () => {
+  const row = { id: 'p1', name: 'Ana', base_rating: 6, learned_rating: 6, elo_seed: 6, preferred_position: 'DFC', secondary_position: 'PO', icon: '⚽', color: '#000', archived_at: null }
+  const read = vi.fn().mockReturnValue({ eq: () => ({ order: () => ({ order: () => ({ data: [row] }) }) }) })
+  const create = vi.fn().mockReturnValue({ select: () => ({ single: () => ({ data: row }) }) })
+  const update = vi.fn().mockReturnValue({ eq: () => ({ select: () => ({ single: () => ({ data: { ...row, secondary_position: null } }) }) }) })
+  from.mockReturnValue({ select: read, insert: create, update })
+  const player = { name: 'Ana', baseRating: 6, learnedRating: 6, eloSeed: 6, preferredPosition: 'DFC' as const, icon: '⚽', color: '#000' }
+
+  expect((await loadPlayers('r1'))[0].secondaryPosition).toBe('PO')
+  expect(read.mock.calls[0][0].split(',')).toContain('secondary_position')
+  expect((await createPlayer('r1', { ...player, secondaryPosition: 'PO' })).secondaryPosition).toBe('PO')
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ roster_id: 'r1', secondary_position: 'PO' }))
+  expect((await updatePlayer('p1', player)).secondaryPosition).toBeUndefined()
+  expect(update).toHaveBeenCalledWith(expect.objectContaining({ secondary_position: null }))
+})
 
 describe('toHistoryEntries', () => {
   it('keeps a completed match when Supabase embeds its one-to-one result as an object', () => {

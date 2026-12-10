@@ -23,4 +23,14 @@ The feature derives its information from the chemistry match history already loa
 
 ## Validation
 
-Focused tests will cover aggregation and ordering, the low-evidence marker, and the empty state. The existing player-detail behavior remains covered by its current tests.
+The recovery keeps the production scoring formula and its `0.08` matchmaking weight.
+`chemistryPairsFromHistory` aggregates counts and scores once; `chemistryScores`
+reuses those pairs for both scoring and evidence. The standalone
+`PlayerChemistryPanel` accepts the selected player's ID, roster identities, and
+the pair aggregates. T5 mounts it only for users authorized to see chemistry,
+in the roster detail flow.
+
+Focused Vitest checks cover aggregation, disjoint lists, low evidence and empty
+states. The isolated panel test uses a temporary config because the original
+Vitest glob only discovers `.test.ts`; integration needs to include
+`.test.tsx` or convert the fixture. Browser coverage remains part of T5.

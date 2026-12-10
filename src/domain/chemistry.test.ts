@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { chemistryFromHistory, pairChemistry } from './chemistry'
+import { chemistryExtremes, chemistryFromHistory, chemistryPairsFromHistory, chemistryScores, pairChemistry } from './chemistry'
+
+it('restores shared counts and disjoint rankings without altering scoring or crediting thin evidence', () => {
+  const pairs = chemistryPairsFromHistory([
+    ...Array.from({ length: 4 }, () => ({ outcome: 'team_one' as const, teams: [['ana', 'bea'], []] as const })),
+    { outcome: 'team_two', teams: [['ana', 'cami'], []] },
+  ])
+  expect(pairs).toEqual([
+    { playerIds: ['ana', 'bea'], score: 1, matches: 4 },
+    { playerIds: ['ana', 'cami'], score: -0.25, matches: 1 },
+  ])
+  expect(chemistryExtremes(pairs, 1)).toEqual({ strongest: [pairs[0]], weakest: [pairs[1]] })
+  expect(pairChemistry(chemistryScores(pairs, { sufficientEvidenceOnly: true }), 'ana', 'cami')).toBe(0)
+  expect(pairChemistry(chemistryScores(pairs, { sufficientEvidenceOnly: true }), 'ana', 'bea')).toBe(1)
+})
 
 describe('chemistryFromHistory', () => {
   it('rewards wins, gives draws a smaller reward, and penalizes losses for pairs on the same team', () => {

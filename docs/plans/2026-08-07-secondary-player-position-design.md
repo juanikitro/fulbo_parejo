@@ -28,7 +28,30 @@ posicion secundaria aporta cobertura con menor peso y solo se usa como arquero
 de respaldo si no hay dos arqueros primarios. Los cambios compatibles primero
 prefieren la coincidencia primaria y luego una coincidencia con secundaria.
 
-## Validacion
+## Recuperación en Railway
 
-Se agregan pruebas unitarias para el matcher: primaria preferida, cobertura
-secundaria y arqueros de respaldo. No se aplica la migracion a una base remota.
+El cliente vuelve a leer y escribir la columna existente
+`fulbo_parejo.players.secondary_position`. La migración de posición crea la
+columna en `public` y la migración de aislamiento mueve la tabla a
+`fulbo_parejo`; no se agrega otra migración. El editor limpia la secundaria
+cuando se elimina la primaria o se elige esa misma posición como primaria.
+
+El matcher cuenta la cobertura secundaria de campo con peso 0,5 y conserva
+los arqueros extra en la convocatoria. Prefiere dos arqueros primarios
+separados; si falta uno, puede usar un suplente. Las API actuales siguen
+vigentes. `createParticipantProposal` también acepta identidades de plantel
+o invitados temporales y devuelve únicamente sus IDs discriminados, incluido
+el posible no asignado. Un invitado entra con un peso privado neutro 6
+(reemplazable por el llamador), sin posición, fila de plantel ni química.
+
+El selector de íconos conserva el catálogo previo, recupera los íconos retirados
+y añade una selección amplia de motivos deportivos y de personalidad, incluido 🦶.
+
+## Validación
+
+- PostgreSQL 17 local: migraciones del repositorio con bootstrap de Auth
+  simulado; alta y limpieza permitidas, y rechazo de código inválido, duplicado
+  o secundaria sin primaria. Prueba con datos sintéticos y rollback.
+- Vitest cubre matcher, persistencia del campo, desempates compatibles e íconos.
+- La vista de ambas posiciones en la ficha y el recorrido móvil y escritorio
+  se validan en integración. Sin confirmación del esquema de producción.
