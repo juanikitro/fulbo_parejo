@@ -33,6 +33,12 @@ function launch(args) {
   return id
 }
 
+function stop(id) {
+  assert.equal(run(['inspect', '-f', '{{index .Config.Labels "fulbo.migration-fixture"}}', id]), owner)
+  run(['stop', id])
+  assert.match(run(['inspect', id], { fail: true }), /no such (object|container)/i)
+}
+
 const cli = ['/app/infra/railway/migrate.py']
 const read = (path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
 const baseline = JSON.parse(read(join(root, 'infra/railway/migration-baseline.json')))
@@ -107,6 +113,34 @@ try {
   assert.equal(total(), baseline.entries.length)
   assert.match(migrate(adopt, true), /release schema already exists/)
   migrate(['verify'])
+  const readiness = launch(['--name', owner + '-ready', '--network', 'container:' + db,
+    '--env', 'DATABASE_URL=' + uri, '--env', 'PORT=8080', image])
+  const httpProbe = [
+    'import sys, time, urllib.error, urllib.request',
+    'url = "http://127.0.0.1:8080/ready/" + sys.argv[1]',
+    'for attempt in range(int(sys.argv[2])):',
+    '    try:',
+    '        with urllib.request.urlopen(url, timeout=5) as response:',
+    '            print(response.status, response.read().decode("ascii")); break',
+    '    except urllib.error.HTTPError as error:',
+    '        print(error.code, error.read().decode("ascii")); break',
+    '    except urllib.error.URLError:',
+    '        time.sleep(0.2)',
+    'else:',
+    '    sys.exit("fixture readiness did not start")',
+  ].join('\n')
+  const requestReadiness = (attempts = '1') => run([
+    'exec', tool, 'python3', '-c', httpProbe, baseline.manifest_sha256, attempts,
+  ])
+  const expectedReady = '200 ' + baseline.manifest_sha256
+  assert.equal(requestReadiness('25'), expectedReady)
+  psql("update fulbo_release.migrations set sha256 = repeat('0',64) where position = 7;")
+  assert.equal(requestReadiness(), '503 not ready')
+  psql("update fulbo_release.migrations set sha256 = '" + baseline.entries[6][2] + "' where position = 7;")
+  assert.equal(requestReadiness(), expectedReady)
+  stop(readiness)
+  ids.pop()
+  console.log('PASS: live readiness follows ledger changes without restarting (200 -> 503 -> 200)')
   psql('grant select (sha256) on fulbo_release.migrations to authenticator;')
   assert.match(migrate(['verify'], true), /ledger is exposed/)
   psql('revoke select (sha256) on fulbo_release.migrations from authenticator;')
@@ -170,9 +204,7 @@ try {
   const failures = []
   for (const id of ids.reverse()) {
     try {
-      assert.equal(run(['inspect', '-f', '{{index .Config.Labels "fulbo.migration-fixture"}}', id]), owner)
-      run(['stop', id])
-      run(['inspect', id], { fail: true })
+      stop(id)
     } catch (error) {
       failures.push(id + ': ' + error.message)
     }
