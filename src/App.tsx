@@ -82,6 +82,14 @@ function OffsetIndicator({ offset }: { offset: number | undefined }) {
   return <small className={`rating-offset ${positive ? 'positive-offset' : 'negative-offset'}`} aria-label={`${positive ? 'Subió' : 'Bajó'} ${Math.abs(offset).toFixed(2)} puntos`}>{positive ? '↑' : '↓'} {positive ? '+' : ''}{fmt(offset)}</small>
 }
 
+function NavIcon({ tab }: { tab: 'squad' | 'match' | 'history' }) {
+  return <svg viewBox="0 0 24 24" aria-hidden="true">{tab === 'squad'
+    ? <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8" /></>
+    : tab === 'match'
+      ? <><circle cx="12" cy="12" r="9" /><path d="m12 7.5 4.3 3.1-1.6 5h-5.4l-1.6-5Z" /><path d="M12 3v4.5M3.4 9.3l4.3 1.3M20.6 9.3l-4.3 1.3M6.7 19.3l2.6-3.7M17.3 19.3l-2.6-3.7" /></>
+      : <><rect x="4" y="3.5" width="16" height="17" rx="2.5" /><path d="M8 8.5h8M8 12h8M8 15.5h5" /></>}</svg>
+}
+
 function TabLoader({ label = 'Cargando…', panel = false }: { label?: string; panel?: boolean }) {
   return <section className={`${panel ? 'panel ' : ''}tab-loader`} role="status" aria-live="polite"><span aria-hidden="true">⚽</span><p>{label}</p></section>
 }
@@ -1105,7 +1113,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       chemistryPanel={<Suspense fallback={<TabLoader label="Cargando química…" />}><PlayerChemistryPanel playerId={detailPlayer.id} players={players} pairs={chemistryPairs} /></Suspense>} /></Suspense>}
     {ratingInfoOpen && <RatingInfo onClose={() => setRatingInfoOpen(false)} />}
     {accessOpen && <RosterAccessDialog actorRole={rosterRole} entries={accessEntries} loading={accessLoading} loadError={accessLoadError} inviteError={accessActionError} inviting={inviting} actionUserId={actionUserId} onClose={closeAccess} onInvite={(role) => void invite(role)} onChangeRole={(entry, role) => void changeAccess(entry, role)} onRemove={(entry) => void changeAccess(entry, 'remove')} onTransfer={(entry) => void changeAccess(entry, 'transfer')} />}
-    <nav className="bottom-nav">{([['squad', '👥', 'Plantel'], ['match', '⚽', 'Nuevo partido'], ['history', '📋', 'Historial']] as const).map(([key, icon, label]) => <button className={tab === key ? 'active' : ''} key={key} onClick={() => setTab(key)}><span>{icon}</span>{label}</button>)}</nav>
+    <nav className="bottom-nav" aria-label="Secciones">{([['squad', 'Plantel'], ['match', 'Nuevo partido'], ['history', 'Historial']] as const).map(([key, label]) => <button type="button" className={tab === key ? 'active' : ''} aria-current={tab === key ? 'page' : undefined} key={key} onClick={() => setTab(key)}><NavIcon tab={key} />{label}</button>)}</nav>
     </>}
     {rosterSwitchTarget && <RosterSwitchConfirm
       onCancel={() => setRosterSwitchTarget(null)}
