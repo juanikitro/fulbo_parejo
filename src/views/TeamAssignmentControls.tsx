@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useState } from 'react'
 import type { DraftTeam, TeamAssignments } from '../domain/teamAssignments'
 import type { Player } from '../domain/types'
 
@@ -11,39 +11,30 @@ interface TeamAssignmentControlsProps {
 }
 
 export function TeamAssignmentControls({ players, proposal, assignments, onAssignmentChange, onClear }: TeamAssignmentControlsProps) {
-  const summaryRef = useRef<HTMLElement>(null)
+  const [assignmentMode, setAssignmentMode] = useState(false)
   const proposedTeams = new Map<string, string>()
   for (const player of proposal?.teamOne.players ?? []) proposedTeams.set(player.id, 'Actual: Claro')
   for (const player of proposal?.teamTwo.players ?? []) proposedTeams.set(player.id, 'Actual: Oscuro')
 
   return (
-    <details className="team-assignments">
-      <summary ref={summaryRef}>Fijar jugadores{assignments.size > 0 && ` · ${assignments.size}`}</summary>
-      <p className="muted">Elegí el equipo de cada jugador que quieras fijar. El resto se equilibra al armar los equipos.</p>
-      {proposal && <p className="muted">La propuesta actual solo cambia cuando volvés a armar los equipos.</p>}
+    <section className="team-assignments" aria-label="Fijar jugadores">
+      <div className="team-assignment-heading"><div><strong>Fijar jugadores{assignments.size > 0 && ` · ${assignments.size}`}</strong><p className="muted">Elegí qué jugadores quedan en cada equipo antes de armar.</p></div>
+        <button type="button" aria-pressed={assignmentMode} onClick={() => setAssignmentMode((value) => !value)}>{assignmentMode ? 'Cerrar asignación' : 'Asignar desde el plantel'}</button></div>
+      {proposal && <p className="muted">La propuesta actual cambia al volver a armar los equipos.</p>}
       {assignments.size > 0 && <button type="button" onClick={() => {
         onClear()
-        summaryRef.current?.focus({ preventScroll: true })
       }}>Quitar todas las asignaciones</button>}
-      <div className="team-assignment-list">
+      {assignmentMode && <div className="team-assignment-list">
         {players.map(({ id, name }) => (
-          <label className="team-assignment-row" key={id}>
+          <div className="team-assignment-row" key={id}>
             <span><strong>{name}</strong>{proposedTeams.has(id) && <small>{proposedTeams.get(id)}</small>}</span>
-            <select
-              aria-label={`Equipo fijo de ${name}`}
-              value={assignments.get(id) ?? ''}
-              onChange={({ currentTarget }) => {
-                const { value } = currentTarget
-                onAssignmentChange(id, value === 'teamOne' || value === 'teamTwo' ? value : undefined)
-              }}
-            >
-              <option value="">Sin fijar</option>
-              <option value="teamOne">Claro</option>
-              <option value="teamTwo">Oscuro</option>
-            </select>
-          </label>
+            <div role="group" aria-label={`Equipo fijo de ${name}`}>
+              <button type="button" aria-pressed={assignments.get(id) === 'teamOne'} onClick={() => onAssignmentChange(id, assignments.get(id) === 'teamOne' ? undefined : 'teamOne')}>Claro</button>
+              <button type="button" aria-pressed={assignments.get(id) === 'teamTwo'} onClick={() => onAssignmentChange(id, assignments.get(id) === 'teamTwo' ? undefined : 'teamTwo')}>Oscuro</button>
+            </div>
+          </div>
         ))}
-      </div>
-    </details>
+      </div>}
+    </section>
   )
 }

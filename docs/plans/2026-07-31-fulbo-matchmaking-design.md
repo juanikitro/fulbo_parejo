@@ -54,6 +54,10 @@ Aplicación pública mobile-first para que cada cuenta organice un plantel priva
 
 Desde **Nuevo partido**, se puede agregar un invitado por nombre, incluirlo o excluirlo y quitarlo. Su referencia opaca vive en memoria, no en el plantel ni en almacenamiento del navegador. Cambiar la convocatoria invalida el armado y el resultado pendiente; cambiar de sesión o plantel descarta el borrador.
 
+El editor de invitados conserva a la vista los borradores existentes y mantiene cerrado el formulario para agregar otro hasta activar **Añadir invitado**. La convocatoria permite fijar jugadores desde un modo opcional: la opción permanece visible aunque no haya convocados, y las asignaciones incorporan al jugador a la selección y se conservan al generar el armado. Solo el Propietario y el Cuerpo técnico ven estos controles.
+
+En alta de Jugador, la media inicial comienza en 50 y cada apertura nueva preselecciona un icono aleatorio; editar un Jugador conserva su icono. Las posiciones primaria y secundaria usan el mismo selector horizontal, con la posición primaria excluida del secundario. En la ficha, el reinicio de media aprendida se presenta compacto junto a su explicación.
+
 | Límite | Comportamiento |
 | --- | --- |
 | Armado | El planificador recibe convocados del plantel e invitados por separado. Devuelve referencias; el adaptador rechaza IDs ajenos, repetidos o perdidos y verifica que los dos equipos tengan el mismo tamaño. |

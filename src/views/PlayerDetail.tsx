@@ -49,7 +49,7 @@ export default function PlayerDetail({ player, history, loading, error, saving, 
         <div><strong>{fmt(player.baseRating)}</strong><small>media inicial</small></div>
         <div><strong>{fmt(player.learnedRating)}</strong><small>media aprendida</small></div>
       </div>
-      {onReset && <div className="player-rating-reset">
+      {onReset && <div className="player-rating-reset player-rating-reset-inline">
         <p className="muted">Iguala la media aprendida a la inicial sin borrar los partidos.</p>
         <button type="button" className="cancel-button" disabled={saving} onClick={onReset}>Reiniciar media aprendida</button>
       </div>}

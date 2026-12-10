@@ -13,6 +13,7 @@ it('identifies the ratings separately and lets managers reset only the learned r
   expect(html).toContain('media inicial')
   expect(html).toContain('media aprendida')
   expect(html).toContain('Reiniciar media aprendida')
+  expect(html).toContain('player-rating-reset-inline')
 })
 
 it('does not show a zero record when match history failed to load', () => {

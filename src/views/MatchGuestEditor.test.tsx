@@ -10,8 +10,9 @@ it('renders a labelled guest input and independently named selection and removal
     onToggle={() => {}}
     onRemove={() => {}}
   />)
-  expect(markup).toMatch(/<label[^>]+for="[^"]+"[^>]*>Nombre del invitado/)
+  expect(markup).toContain('Añadir invitado')
   expect(markup).toContain('aria-pressed="true"')
   expect(markup).toContain('aria-label="Quitar a Luz de la convocatoria"')
   expect(markup).not.toContain('media operativa')
+  expect(markup).not.toContain('Nombre del invitado')
 })

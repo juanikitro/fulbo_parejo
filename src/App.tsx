@@ -9,9 +9,9 @@ import { addMatchGuest, canRecordMatchProposal, createGuestMatchProposal, type G
 import { describeMatchProposal } from './domain/matchmakingExplanation'
 import { noTeamAssignments, swapDraftPlayers, TeamAssignmentError, type DraftTeam, type TeamAssignments } from './domain/teamAssignments'
 import { TeamAssignmentControls } from './views/TeamAssignmentControls'
-import { isGoalkeeper, operationalRating, positions, type MatchProposal, type Player, type Position, type Team } from './domain/types'
+import { isGoalkeeper, operationalRating, type MatchProposal, type Player, type Position, type Team } from './domain/types'
 import type { ProposalPlayer } from './domain/matchProposalContract'
-import { playerColors, playerIcons, positionLabel } from './data/catalog'
+import { playerColors, playerIcons } from './data/catalog'
 import { formatMatchShareText, formatMatchShareTitle, formatSharedPlayerName, formatShareMovement } from './lib/matchShare'
 import { acceptRosterInvitation, createPlayer, createRoster, createRosterInvitation, findExistingRosterId, getRosterRole, listRosterAccess, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, loadProposalCatalog, manageMatchHistory, recordMatch, renameRoster, resetPlayerLearning, removeRosterAccess, setArchived, transferRosterOwnership, updatePlayer, updateRosterAccessRole, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
 import { authErrorMessage } from './lib/authCallback'
@@ -24,6 +24,7 @@ import RosterAccessDialog from './views/RosterAccessDialog'
 import RosterNameEditor from './views/RosterNameEditor'
 import RosterSwitcher, { RosterSwitchConfirm } from './views/RosterSwitcher'
 import MatchGuestEditor from './views/MatchGuestEditor'
+import { PositionPicker } from './views/PositionPicker'
 import InstallPrompt, { InstallAppButton, useInstallPrompt } from './views/InstallPrompt'
 import { signInWithGoogle, signOut, supabase } from './lib/supabase'
 
@@ -41,7 +42,7 @@ const themeStorageKey = 'fulbo-parejo-theme-preference'
 // Railway puts the API services to sleep when idle; the first requests after waking fail with 502/503 for a few seconds.
 const rosterLoadRetry = { delaysMs: [1000, 2000, 3000, 4000, 5000], shouldRetry: isTransientError }
 const fmt = (value: number) => value.toFixed(2)
-const blankDraft = { name: '', baseRating: '6', preferredPosition: '', secondaryPosition: '', icon: playerIcons[0], color: playerColors[0] }
+const blankDraft = { name: '', baseRating: '50', preferredPosition: '', secondaryPosition: '', icon: playerIcons[0], color: playerColors[0] }
 const performanceSymbols: Record<PerformanceRating, string> = { '-2': '↓', '-1': '↘', 0: '−', 1: '↗', 2: '↑' }
 
 function parseGoalDrafts(drafts: ReadonlyMap<string, string>) {
@@ -112,11 +113,8 @@ function PlayerEditor({
       <div className="form-heading"><div><p className="eyebrow">{editingPlayer ? 'EDITAR JUGADOR' : 'NUEVO JUGADOR'}</p><h2 id="player-editor-title">{editingPlayer ? editingPlayer.name : 'Sumá al plantel'}</h2></div><button type="button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <label className="field-label">🧑 Nombre<input autoFocus placeholder="Ej. Juan" value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} /></label>
       <label className="field-label">⭐ Media inicial<input type="number" min="0" max="100" step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
-      <fieldset className="picker-field"><legend>⚽ Posición preferida</legend><div className="position-picker" role="group" aria-label="Posición preferida"><button type="button" className={!draft.preferredPosition ? 'selected' : ''} aria-pressed={!draft.preferredPosition} onClick={() => changePrimary('')}>Sin posición</button>{positions.map((position) => <button type="button" className={draft.preferredPosition === position ? 'selected' : ''} aria-label={`Usar ${position}: ${positionLabel[position]}`} aria-pressed={draft.preferredPosition === position} key={position} onClick={() => changePrimary(position)}><strong>{position}</strong><span>{positionLabel[position]}</span></button>)}</div></fieldset>
-      <label className="field-label">Posición secundaria <small>Opcional</small><select value={draft.secondaryPosition} disabled={!draft.preferredPosition} onChange={(event) => onChange({ ...draft, secondaryPosition: event.target.value })}>
-        <option value="">{draft.preferredPosition ? 'Sin posición secundaria' : 'Primero elige una posición preferida'}</option>
-        {positions.filter((position) => position !== draft.preferredPosition).map((position) => <option value={position} key={position}>{position} · {positionLabel[position]}</option>)}
-      </select></label>
+      <fieldset className="picker-field"><legend>⚽ Posición preferida</legend><PositionPicker label="Posición preferida" value={draft.preferredPosition as Position | ''} onChange={changePrimary} /></fieldset>
+      <fieldset className="picker-field"><legend>Posición secundaria <small>Opcional</small></legend><PositionPicker label="Posición secundaria" value={draft.secondaryPosition as Position | ''} excluded={draft.preferredPosition as Position || undefined} onChange={(position) => onChange({ ...draft, secondaryPosition: position })} /></fieldset>
       <fieldset className="picker-field"><legend>🙂 Ícono</legend><div className="icon-picker player-icon-grid">{playerIcons.map((icon) => <button type="button" className={draft.icon === icon ? 'selected' : ''} aria-label={icon === '🦶' ? 'Usar pie desnudo' : `Usar ${icon}`} aria-pressed={draft.icon === icon} key={icon} onClick={() => onChange({ ...draft, icon })}>{icon}</button>)}</div></fieldset>
       <fieldset className="picker-field"><legend>🎨 Color <span className="color-value">{draft.color}</span></legend><div className="color-picker">{playerColors.map((color) => <button type="button" className={draft.color === color ? 'selected' : ''} aria-label={`Usar color ${color}`} aria-pressed={draft.color === color} key={color} onClick={() => onChange({ ...draft, color })}><i style={{ backgroundColor: color }} /></button>)}</div></fieldset>
       <div className="player-preview"><span style={{ backgroundColor: draft.color }}>{draft.icon}</span><strong>{draft.name || 'Tu jugador'}</strong><small>{draft.baseRating || '–'} de media</small></div>
@@ -623,7 +621,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const rosterName = rosters.find(({ id }) => id === rosterId)?.name
   const mean = (team: Team) => team.operationalRating / team.players.length
   const updateAssignment = (playerId: string, team: DraftTeam | undefined) => {
-    if (!canManageRatings || !selectedPlayers.some(({ id }) => id === playerId)) return
+    if (!canManageRatings || !active.some(({ id }) => id === playerId)) return
+    if (team) setSelected((current) => new Set(current).add(playerId))
     setFixedAssignments((current) => {
       const next = new Map(current)
       if (team) next.set(playerId, team)
@@ -785,7 +784,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const openPlayerEditor = (player?: Player) => {
     if (!canManageRatings) return
     setEditingPlayer(player ?? null)
-    setDraft(player ? { name: player.name, baseRating: String(player.baseRating), preferredPosition: player.preferredPosition ?? '', secondaryPosition: player.secondaryPosition ?? '', icon: player.icon, color: player.color } : blankDraft)
+    setDraft(player ? { name: player.name, baseRating: String(player.baseRating), preferredPosition: player.preferredPosition ?? '', secondaryPosition: player.secondaryPosition ?? '', icon: player.icon, color: player.color } : { ...blankDraft, icon: playerIcons[Math.floor(Math.random() * playerIcons.length)]! })
     setEditorOpen(true)
   }
   const openResultEditor = (result: RecordedResult) => {
@@ -1018,13 +1017,13 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
             }}>{customMode ? '✦' : '🛠️'}</button>}
           </div>
         </div>
-        {selectedPlayers.length > 0 && <TeamAssignmentControls
-          players={selectedPlayers}
+        <TeamAssignmentControls
+          players={active}
           assignments={assignments}
           proposal={match}
           onAssignmentChange={updateAssignment}
           onClear={() => { setFixedAssignments(noTeamAssignments); setAssignmentError(null); setManualSelection(null) }}
-        />}
+        />
         {assignmentError && <p className="detail-error" role="alert">{assignmentError}</p>}
         <div className="callup-groups">{groupCallupPlayers(active).map((group) => <section className="callup-group" key={group.label}>
           <p className="callup-group-label">{group.label}</p>

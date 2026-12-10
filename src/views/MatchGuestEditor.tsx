@@ -11,9 +11,11 @@ type MatchGuestEditorProps = {
 
 export default function MatchGuestEditor({ guests, selected, onAdd, onToggle, onRemove }: MatchGuestEditorProps) {
   const [name, setName] = useState('')
+  const [adding, setAdding] = useState(false)
   const inputId = useId()
   return <section className="match-guests" aria-labelledby={`${inputId}-heading`}>
     <h3 id={`${inputId}-heading`}>Invitados del partido</h3>
+    {!adding ? <button type="button" className="add-match-guest-trigger" onClick={() => setAdding(true)}>Añadir invitado</button> : <>
     <p className="muted">Solo para este partido. No se agregan al plantel ni tienen media.</p>
     <form onSubmit={(event) => {
       event.preventDefault()
@@ -26,7 +28,7 @@ export default function MatchGuestEditor({ guests, selected, onAdd, onToggle, on
         <input id={inputId} value={name} maxLength={guestNameMaxLength} onChange={(event) => setName(event.target.value)} />
         <button type="submit" disabled={!name.trim()}>Agregar</button>
       </div>
-    </form>
+    </form></>}
     {guests.length > 0 && <ul className="match-guest-list">
       {guests.map((guest) => <li key={guest.id}>
         <button type="button" className={selected.has(guest.id) ? 'player-chip selected' : 'player-chip'}
