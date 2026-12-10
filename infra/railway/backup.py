@@ -12,12 +12,15 @@ from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+import time
 from datetime import datetime, timezone
 import uuid
 
 import boto3
 from botocore.config import Config
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+RAILWAY_DB_HOST = "postgres.railway.internal"
 
 
 def run(args, output=None):
@@ -27,6 +30,28 @@ def run(args, output=None):
     if result.returncode:
         raise RuntimeError(f"{args[0]} failed with exit code {result.returncode}; no backup declared successful")
     return result.stdout
+
+
+def wait_for_railway_database():
+    """Wait for PostgreSQL to accept connections after waking from sleep."""
+    print("BACKUP_DATABASE_WAIT", flush=True)
+    deadline = time.monotonic() + 60
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            probe = subprocess.run(
+                ["pg_isready", "-q", "-t", "3"], check=False,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=min(5, remaining),
+            )
+        except subprocess.TimeoutExpired:
+            pass
+        else:
+            if probe.returncode == 0:
+                return
+            if probe.returncode not in (1, 2):
+                raise RuntimeError(f"PostgreSQL readiness probe failed (exit {probe.returncode})")
+        time.sleep(max(0, min(2, deadline - time.monotonic())))
+    raise RuntimeError("PostgreSQL did not become ready within 60 seconds; backup not started")
 
 
 def main():
@@ -43,7 +68,8 @@ def main():
     s3.head_bucket(Bucket=bucket)
     with tempfile.TemporaryDirectory(prefix="fulbo-backup-") as folder:
         root = Path(folder)
-        if os.environ['PGHOST'] == 'postgres.railway.internal':
+        on_railway = os.environ["PGHOST"] == RAILWAY_DB_HOST
+        if on_railway:
             os.environ['PGSSLMODE'] = 'disable'  # Railway private WireGuard network
         else:
             ca = root / "source-ca.crt"
@@ -51,6 +77,8 @@ def main():
             os.environ["PGSSLROOTCERT"] = str(ca)
             os.environ["PGSSLMODE"] = "verify-full"
         os.environ["PGOPTIONS"] = "-c default_transaction_read_only=on"
+        if on_railway:
+            wait_for_railway_database()
         # Supabase-managed schemas must be explicitly included, as in its CLI
         # data export; the default archive selection can omit managed data.
         print("BACKUP_DATABASE_EXPORT", flush=True)

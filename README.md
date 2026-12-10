@@ -1,6 +1,6 @@
 # Fulbo Matchmaking
 
-Organizador mobile-first de equipos equilibrados con aprendizaje Elo, diseñado para Vercel + Supabase.
+Organizador mobile-first de equipos equilibrados con aprendizaje Elo.
 
 ## Desarrollo local
 
@@ -22,18 +22,6 @@ Antes de desplegar, revisá las políticas RLS de la migración y verificá las 
 
 ## Despliegue de producción
 
-Cada `push` a `main` (incluido un merge de PR) ejecuta `.github/workflows/deploy-production.yml` en serie:
+Producción corre en Railway. GitHub Actions valida tests y build; no despliega ni aplica migraciones. Railway construye los servicios vinculados a GitHub cuando cambia su código. Las migraciones de producción son operaciones explícitas y deben ser retrocompatibles.
 
-1. instala dependencias, ejecuta tests y genera el build;
-2. aplica únicamente las migraciones pendientes en Supabase;
-3. publica en Vercel el artefacto generado con las variables de producción.
-
-Configurá estos secretos de GitHub Actions antes del próximo merge:
-
-- `SUPABASE_ACCESS_TOKEN`: token personal de Supabase con acceso al proyecto;
-- `SUPABASE_PROJECT_REF`: referencia del proyecto de producción;
-- `SUPABASE_DB_PASSWORD`: contraseña de la base de datos de producción;
-- `VERCEL_TOKEN`: token de Vercel con acceso al proyecto;
-- `VERCEL_ORG_ID` y `VERCEL_PROJECT_ID`: identificadores del equipo y proyecto de Vercel.
-
-El flujo no cancela ejecuciones ya iniciadas para no superponer migraciones. Las migraciones de producción deben ser retrocompatibles: primero expandir el esquema y sólo retirar campos o datos en una entrega posterior y revisada.
+Consulta el [runbook de estabilidad de Railway](docs/railway-stability.md) para diagnosticar cortes, verificar backups y planificar cambios de disponibilidad.
