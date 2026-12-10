@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 const fixture = dirname(fileURLToPath(import.meta.url))
 const id = (kind, digit) => `${kind}0000000-0000-0000-0000-00000000000${digit}`
 
-async function smoke(origin, apiKey) {
+async function smoke(origin, apiKey, { checkDirectory }) {
   const request = (path, { token, body, headers, method } = {}) => fetch(origin + path, {
     redirect: 'error',
     signal: AbortSignal.timeout(8000),
@@ -87,8 +87,8 @@ async function smoke(origin, apiKey) {
   assert.equal((await proposal('invalid.fixture.token')).status, 401, 'invalid bearer rejected by private service')
   console.log('PASS: compiled app, local sessions, role-scoped PostgREST, redacted private proposal and denials')
 
-  const metrics = (token, action = 'summary') => request('/functions/v1/admin-metrics', {
-    token, body: { action, preset: 'all' },
+  const metrics = (token, action = 'summary', fields = {}) => request('/functions/v1/admin-metrics', {
+    token, body: { action, preset: 'all', ...fields },
   })
   for (const [token, status] of [[undefined, 401], [tokens.owner, 403], [tokens.technical, 403],
     [tokens.player, 403], [tokens.outsider, 403]]) {
@@ -112,6 +112,35 @@ async function smoke(origin, apiKey) {
     'aggregate does not include emails or synthetic identifiers')
   assert.equal((await request('/auth/v1/admin/users', { token: admin })).status, 404, 'Auth admin route not exposed to web')
   console.log('PASS: admin denies unauthenticated and ordinary actors; synthetic superadmin reads aggregate via Caddy')
+
+  if (!checkDirectory) {
+    console.log('SKIP: admin directory smoke is for the integrated candidate, not the metrics-only overlay')
+    return
+  }
+  const rosters = { resource: 'rosters', page: 1 }
+  const firstRoster = { ...rosters, id: first }
+  for (const [action, fields] of [['directory', rosters], ['directory-detail', firstRoster]]) {
+    const denied = await json(await metrics(tokens.owner, action, fields), 403, 'ordinary owner denied admin directory')
+    assert.ok(Object.keys(denied).join(',') === 'message' && typeof denied.message === 'string' &&
+      !/@|fixture|roster|\b[0-9a-f]{8}-/i.test(denied.message), 'directory denial is redacted')
+  }
+  const directory = await json(await metrics(admin, 'directory', rosters), 200, 'superadmin roster directory')
+  assert.ok(directory.page === 1 && directory.hasMore === false && directory.items?.length === 2 &&
+    directory.items.some((row) => row.id === first && row.name === 'First roster' && row.owner === 'owner') &&
+    directory.items.some((row) => row.id === second && row.name === 'Second roster' && row.owner === 'player'),
+  'directory resolves both synthetic owner labels')
+  const detail = await json(await metrics(admin, 'directory-detail', firstRoster), 200, 'superadmin roster detail')
+  assert.ok(detail.title === 'First roster' &&
+    detail.groups?.some((group) => group.kind === 'owner' && group.items[0]?.label === 'owner') &&
+    detail.groups?.some((group) => group.kind === 'staff' && group.items.some((item) => item.label === 'technical')) &&
+    detail.groups?.some((group) => group.kind === 'players' && group.items.some((item) => item.label === 'Ada')),
+  'roster detail resolves synthetic owner and staff without showing raw Auth responses')
+  const missing = await json(await metrics(admin, 'directory-detail', { resource: 'users', id: id(1, 9) }),
+    404, 'unknown synthetic user is not found, not an Auth parse failure')
+  assert.ok(Object.keys(missing).join(',') === 'code' && missing.code === 'not_found', 'missing user returns the directory error contract')
+  assert.equal((await request('/auth/v1/admin/users/' + id(1, 1), { token: admin })).status, 404,
+    'Auth admin user lookup is not exposed to web')
+  console.log('PASS: admin directory lists and resolves synthetic roster detail; ordinary owner is denied')
 }
 
 const [rev, mode = '--smoke', overlay, metricsRev, extra] = process.argv.slice(2)
@@ -305,7 +334,7 @@ try {
     if (attempt === 29) throw new Error('PostgREST through loopback Caddy never became ready')
     await delay(500, undefined, { signal: stop.signal })
   }
-  await smoke(origin, env.FIXTURE_ANON)
+  await smoke(origin, env.FIXTURE_ANON, { checkDirectory: !metricsRev })
   if (mode === '--browser') {
     console.log(`Fixture: ${origin}/__fixture\nAfter closing your Orca tabs, press Enter here to tear down.`)
     const terminal = createInterface({ input: process.stdin, output: process.stdout })

@@ -15,6 +15,7 @@ const actors = new Map(['owner', 'technical', 'player', 'outsider', 'superadmin'
   email: `${name}@fixture.invalid`, user_metadata: { name }, app_metadata: {},
   created_at: '2026-01-01T00:00:00Z',
 }]))
+const actorsById = new Map([...actors.values()].map((actor) => [actor.id, actor]))
 const page = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Synthetic release fixture</title>
@@ -81,9 +82,13 @@ createServer(async (req, res) => {
   } else if (req.method === 'GET' && url.pathname === '/user') {
     if (!valid) return deny()
     json(session.user)
-  } else if (req.method === 'GET' && url.pathname === '/admin/users') {
+  } else if (req.method === 'GET' && (url.pathname === '/admin/users' || url.pathname.startsWith('/admin/users/'))) {
     // Candidate Auth SDK calls this via private Caddy only, not from the browser.
     if (req.headers.authorization !== 'Bearer ' + serviceKey || req.headers.apikey !== serviceKey) return deny()
+    if (url.pathname !== '/admin/users') {
+      const user = actorsById.get(url.pathname.slice('/admin/users/'.length))
+      return user ? json(user) : json({ message: 'User not found' }, 404)
+    }
     const pageNumber = Number(url.searchParams.get('page') ?? '1')
     const pageSize = Number(url.searchParams.get('per_page') ?? '100')
     if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || !Number.isSafeInteger(pageSize) ||
