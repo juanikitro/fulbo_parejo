@@ -21,6 +21,23 @@ from botocore.config import Config
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 RAILWAY_DB_HOST = "postgres.railway.internal"
+REQUIRED_TABLES = ("admin_users", "match_participants", "match_results", "matches",
+                   "players", "roster_access", "roster_invitations", "roster_preferences", "rosters")
+TIMELINE_TOC = (
+    b"TABLE fulbo_parejo player_rating_events ",
+    b"TABLE DATA fulbo_parejo player_rating_events ",
+    b"SEQUENCE fulbo_parejo rating_timeline_order ",
+    b"SEQUENCE SET fulbo_parejo rating_timeline_order ",
+)
+TIMELINE_QUERY = """
+    select to_regclass('fulbo_parejo.player_rating_events') is not null
+        or to_regclass('fulbo_parejo.rating_timeline_order') is not null
+        or exists (
+            select 1 from pg_catalog.pg_attribute
+            where attrelid = to_regclass('fulbo_parejo.matches')
+              and attname = 'rating_order' and not attisdropped
+        )
+"""
 
 
 def run(args, output=None):
@@ -54,6 +71,23 @@ def wait_for_railway_database():
     raise RuntimeError("PostgreSQL did not become ready within 60 seconds; backup not started")
 
 
+def rating_timeline_present():
+    status = run(["psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-c", TIMELINE_QUERY]).strip()
+    if status not in (b"t", b"f"):
+        raise RuntimeError("Could not determine source rating timeline status")
+    return status == b"t"
+
+
+def verify_archive_contents(toc, expect_timeline):
+    if (any(f"TABLE DATA fulbo_parejo {name} ".encode() not in toc for name in REQUIRED_TABLES)
+            or b"TABLE DATA auth users " not in toc):
+        raise RuntimeError("Archive does not contain required application and user data")
+    # Independently detect an incomplete timeline in the dump, even if a probe saw the old schema.
+    if (expect_timeline or any(entry in toc for entry in TIMELINE_TOC)) and not all(
+            entry in toc for entry in TIMELINE_TOC):
+        raise RuntimeError("Archive does not contain the complete rating timeline and sequence state")
+
+
 def main():
     os.umask(0o077)
     key = base64.b64decode(os.environ["BACKUP_ENCRYPTION_KEY"], validate=True)
@@ -81,17 +115,17 @@ def main():
             wait_for_railway_database()
         # Supabase-managed schemas must be explicitly included, as in its CLI
         # data export; the default archive selection can omit managed data.
+        timeline_before = rating_timeline_present()
         print("BACKUP_DATABASE_EXPORT", flush=True)
         run(["pg_dump", "--format=custom", "--schema=*", "--exclude-schema=pg_*",
              "--exclude-schema=information_schema", "--file", str(root / "database.dump")])
+        timeline_after = rating_timeline_present()
         toc = run(["pg_restore", "--list", str(root / "database.dump")])
-        required_tables = ["admin_users", "match_participants", "match_results", "matches",
-                           "players", "roster_access", "roster_invitations", "roster_preferences", "rosters"]
-        if any(f"TABLE DATA fulbo_parejo {name} ".encode() not in toc for name in required_tables) or b"TABLE DATA auth users " not in toc:
-            print(json.dumps({"event": "ARCHIVE_CONTENT_CHECK_FAILED", "data_entries": [
-                line for line in toc.decode().splitlines() if "TABLE DATA" in line
-            ]}), flush=True)
-            raise RuntimeError("Archive does not contain required application and user data")
+        try:
+            verify_archive_contents(toc, timeline_before or timeline_after)
+        except RuntimeError:
+            print(json.dumps({"event": "ARCHIVE_CONTENT_CHECK_FAILED"}), flush=True)
+            raise
         (root / "archive-toc.txt").write_bytes(toc)
         print("BACKUP_ROLE_EXPORT", flush=True)
         with (root / "roles.sql").open("wb") as output:

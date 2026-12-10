@@ -37,3 +37,24 @@ it('gives the draft PNG only identities even when the legacy matcher returns rat
   expect(share.teamTwo.players.map(({ id }) => id)).toEqual(['Ana'])
   expect(JSON.stringify(share)).not.toMatch(/rating|balanceGap|strength|offset/i)
 })
+
+it('preserves both fixed sides, all three keepers, and one unassigned identity in an odd mixed call-up', () => {
+  const roster = [rosterPlayer('Ana', 75, 'PO'), rosterPlayer('Beto', 73, 'PO'),
+    rosterPlayer('Cami', 78, 'PO'), rosterPlayer('Dani', 62)]
+  const locks = new Map([['Ana', 'teamTwo'], ['Cami', 'teamOne']] as const)
+  const result = createGuestMatchProposal(roster, [guest], (players, guests) => planGuestMatch(players, guests, new Map(), locks))
+  expect(result.teamOne.players.map(({ id }) => id)).toContain('Cami')
+  expect(result.teamTwo.players.map(({ id }) => id)).toContain('Ana')
+  expect([result.teamOne.players.length, result.teamTwo.players.length]).toEqual([2, 2])
+  const identities = [...result.teamOne.players, ...result.teamTwo.players, result.unassigned!]
+  expect(identities.map(({ id }) => id).sort()).toEqual(['Ana', 'Beto', 'Cami', 'Dani', guest.id].sort())
+  expect(canRecordMatchProposal(result)).toBe(false)
+})
+
+it('rejects mixed over-capacity locks and never treats a guest as a fixable roster player', () => {
+  const roster = [rosterPlayer('Ana', 75), rosterPlayer('Beto', 73)]
+  expect(() => planGuestMatch(roster, [guest], new Map(), new Map([['Ana', 'teamOne'], ['Beto', 'teamOne']])))
+    .toThrow(expect.objectContaining({ code: 'team-capacity' }))
+  expect(() => planGuestMatch(roster, [guest], new Map(), new Map([[guest.id, 'teamTwo']])))
+    .toThrow(expect.objectContaining({ code: 'player-unavailable' }))
+})

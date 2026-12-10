@@ -280,10 +280,11 @@ async function shareMatch(teamOne: PitchTeam, teamTwo: PitchTeam, options: {
 type MatchSide = 'teamOne' | 'teamTwo'
 type SwapSelection = { playerId: string; team: MatchSide }
 
-function TeamSwapDialog({ teams, manual, selection, onClose, onSelect }: {
+function TeamSwapDialog({ teams, manual, selection, assignments, onClose, onSelect }: {
   teams: Record<MatchSide, PitchTeam>
   manual: boolean
   selection: SwapSelection | null
+  assignments: TeamAssignments
   onClose: () => void
   onSelect: (id: string, team: MatchSide) => void
 }) {
@@ -300,8 +301,9 @@ function TeamSwapDialog({ teams, manual, selection, onClose, onSelect }: {
     <div className="team-swap-groups">{(['teamOne', 'teamTwo'] as const).map((side) => <section key={side}>
       <h3>{teams[side].name}</h3>
       {teams[side].players.map((player) => <button type="button" key={player.id}
+        disabled={assignments.has(player.id)}
         aria-pressed={manual ? selection?.playerId === player.id && selection.team === side : undefined}
-        onClick={() => onSelect(player.id, side)}>{formatSharedPlayerName(player)}</button>)}
+        onClick={() => onSelect(player.id, side)}>{formatSharedPlayerName(player)}{assignments.has(player.id) && ' · Fijado'}</button>)}
     </section>)}</div>
   </dialog>
 }
@@ -539,18 +541,30 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   useEffect(() => {
     if (!rosterId || !rosterRole) return
     let live = true
+    let checking = false
+    const invalidateRole = () => {
+      clearRosterScope()
+      setRoleRevision((revision) => revision + 1)
+    }
     const recheck = async () => {
-      if (document.visibilityState === 'hidden') return
+      if (document.visibilityState === 'hidden' || checking) return
+      const generation = rosterGeneration.current
+      const isCurrent = () => live && activeRoster.current === rosterId && rosterGeneration.current === generation
+      checking = true
       try {
         const latest = await getRosterRole(rosterId)
-        if (live && activeRoster.current === rosterId && latest !== rosterRole) {
-          clearRosterScope()
-          setRoleRevision((revision) => revision + 1)
-        }
-      } catch { /* The current grant is checked by the backend on every new operation. */ }
+        if (isCurrent() && latest !== rosterRole) invalidateRole()
+      } catch {
+        if (isCurrent()) invalidateRole()
+      } finally { checking = false }
     }
     window.addEventListener('focus', recheck)
-    return () => { live = false; window.removeEventListener('focus', recheck) }
+    document.addEventListener('visibilitychange', recheck)
+    return () => {
+      live = false
+      window.removeEventListener('focus', recheck)
+      document.removeEventListener('visibilitychange', recheck)
+    }
   }, [rosterId, rosterRole, clearRosterScope])
 
   const active = players.filter((player) => !player.archived)
@@ -858,7 +872,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
         else await updateRosterAccessRole(rosterId, entry.userId, action)
         if (generation !== rosterGeneration.current) return
         if (action === 'transfer') {
-          setRosterRole('technical')
+          clearRosterScope()
+          setRoleRevision((revision) => revision + 1)
           setRosters((current) => current.map((roster) => roster.id === rosterId ? { ...roster, ownerId: entry.userId } : roster))
         }
         setAccessRevision((revision) => revision + 1)
@@ -925,8 +940,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
                   {ratedPlayer ? <button type="button" className="team-player-detail" aria-label={`Ver ficha de ${player.name}`} onClick={() => void openPlayerDetail(ratedPlayer)}>
                     <i aria-hidden="true" style={{ backgroundColor: player.color }}>{player.icon}</i>{player.name}
                   </button> : <span className="team-player-detail"><i aria-hidden="true" style={{ backgroundColor: player.color }}>{player.icon}</i>{formatSharedPlayerName(player)}</span>}
-                  {ratedPlayer && <button type="button" className="team-player-swap" aria-label={`Cambiar a ${player.name} de equipo`} onClick={() => swapComparable(player.id, side)}>
-                    <span className="team-player-details"><OffsetIndicator offset={latestOffsets.get(player.id)} /><small>{fmt(operationalRating(ratedPlayer))}</small></span>↔
+                  {ratedPlayer && <button type="button" className="team-player-swap" disabled={assignments.has(player.id)} aria-label={assignments.has(player.id) ? `${player.name} está fijado` : `Cambiar a ${player.name} de equipo`} onClick={() => swapComparable(player.id, side)}>
+                    <span className="team-player-details"><OffsetIndicator offset={latestOffsets.get(player.id)} /><small>{fmt(operationalRating(ratedPlayer))}</small></span>{assignments.has(player.id) ? '🔒' : '↔'}
                   </button>}
                 </div>
               })}
@@ -956,7 +971,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     {canManageRatings && tab === 'history' && <Suspense fallback={<TabLoader />}><HistoryTab history={history} saving={saving} hasMore={historyHasMore} loadingMore={historyLoadingMore} onEdit={openHistoryEditor} onDelete={deleteHistoryEntry} onLoadMore={loadMoreHistory} /></Suspense>}
     {editorOpen && <PlayerEditor draft={draft} editingPlayer={editingPlayer} saving={saving} onClose={() => setEditorOpen(false)} onSubmit={(event) => void savePlayer(event)} onChange={setDraft} />}
     {pendingResult && officialProposal && !selectedGuests.length && <ResultEditor result={pendingResult} goalDifference={goalDifference} saving={saving} participants={[...officialProposal.teamOne.players, ...officialProposal.teamTwo.players]} performanceRatings={performanceRatings} goalDrafts={goalDrafts} onPlayerGoalsChange={setPlayerGoals} onClose={closeResultEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onSave={() => void record(pendingResult)} />}
-    {teamSwapOpen && match && <TeamSwapDialog teams={match} manual={customMode || !officialProposal} selection={manualSelection}
+    {teamSwapOpen && match && <TeamSwapDialog teams={match} manual={customMode || !officialProposal} selection={manualSelection} assignments={assignments}
       onClose={() => { setTeamSwapOpen(false); setManualSelection(null) }} onSelect={swapComparable} />}
     {editingHistory && <ResultEditor result={historyResult} goalDifference={goalDifference} saving={saving} participants={historyParticipants} performanceRatings={performanceRatings} goalDrafts={goalDrafts} existingGoals={new Map(editingHistory.playerOffsets.map(({ playerId, goals }) => [playerId, goals]))} onPlayerGoalsChange={setPlayerGoals} onClose={closeHistoryEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onResultChange={setHistoryResult} onSave={() => void saveHistoryEdit()} />}
     {canManageRatings && detailPlayer && <Suspense fallback={<TabLoader label="Cargando ficha…" />}><PlayerDetail player={players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer} history={playerMatchHistory} loading={playerHistoryLoading} error={playerHistoryError} saving={saving} onReset={() => void resetLearning(detailPlayer)} onClose={closePlayerDetail}

@@ -20,6 +20,10 @@ TABLES = (
 )
 TOC = ("\n".join(f"TABLE DATA fulbo_parejo {name} owner" for name in TABLES)
        + "\nTABLE DATA auth users owner\n").encode()
+TIMELINE_TOC = (b"TABLE fulbo_parejo player_rating_events owner\n"
+                b"TABLE DATA fulbo_parejo player_rating_events owner\n"
+                b"SEQUENCE fulbo_parejo rating_timeline_order owner\n"
+                b"SEQUENCE SET fulbo_parejo rating_timeline_order owner\n")
 
 
 class BackupTests(unittest.TestCase):
@@ -32,6 +36,8 @@ class BackupTests(unittest.TestCase):
         self.source_ready = True
         self.probe_result = 0
         self.dump_status = 0
+        self.timeline_statuses = iter((b"f\n", b"f\n"))
+        self.toc = TOC
         self.env = {
             "AWS_ENDPOINT_URL": "https://storage.example.invalid",
             "AWS_DEFAULT_REGION": "test",
@@ -71,7 +77,8 @@ class BackupTests(unittest.TestCase):
             Path(args[args.index("--file") + 1]).write_bytes(b"fixture database archive")
         if name == "pg_dumpall":
             kwargs["stdout"].write(b"fixture roles")
-        return subprocess.CompletedProcess(args, 0, TOC if name == "pg_restore" else b"")
+        output = next(self.timeline_statuses) if name == "psql" else self.toc if name == "pg_restore" else b""
+        return subprocess.CompletedProcess(args, 0, output)
 
     def advance_clock(self, duration):
         self.seconds += duration
@@ -97,7 +104,8 @@ class BackupTests(unittest.TestCase):
 
         self.assertEqual(self.commands, [
             ("pg_isready", "disable"), ("pg_isready", "disable"), ("pg_isready", "disable"),
-            ("pg_dump", "disable"), ("pg_restore", "disable"), ("pg_dumpall", "disable"),
+            ("psql", "disable"), ("pg_dump", "disable"), ("psql", "disable"),
+            ("pg_restore", "disable"), ("pg_dumpall", "disable"),
         ])
         self.assertIn("ENCRYPTED_BACKUP_ROUNDTRIP_OK", self.output.getvalue())
         self.s3.put_object.assert_called_once()
@@ -136,7 +144,7 @@ class BackupTests(unittest.TestCase):
         self.run_backup()
 
         self.assertEqual(self.commands, [
-            ("pg_isready", "disable"), ("pg_dump", "disable"),
+            ("pg_isready", "disable"), ("psql", "disable"), ("pg_dump", "disable"), ("psql", "disable"),
             ("pg_restore", "disable"), ("pg_dumpall", "disable"),
         ])
         self.assertEqual(self.seconds, 0)
@@ -149,7 +157,7 @@ class BackupTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "pg_dump failed with exit code 1"):
             self.run_backup()
 
-        self.assertEqual(self.commands, [("pg_isready", "disable"), ("pg_dump", "disable")])
+        self.assertEqual(self.commands, [("pg_isready", "disable"), ("psql", "disable"), ("pg_dump", "disable")])
         self.s3.put_object.assert_not_called()
         self.s3.delete_object.assert_not_called()
         self.assertNotIn("redact-this", self.output.getvalue())
@@ -160,12 +168,36 @@ class BackupTests(unittest.TestCase):
         self.run_backup()
 
         self.assertEqual(self.commands, [
-            ("pg_dump", "verify-full"), ("pg_restore", "verify-full"),
+            ("psql", "verify-full"), ("pg_dump", "verify-full"), ("psql", "verify-full"),
+            ("pg_restore", "verify-full"),
             ("pg_dumpall", "verify-full"),
         ])
         self.assertIn("ENCRYPTED_BACKUP_ROUNDTRIP_OK", self.output.getvalue())
         self.s3.put_object.assert_called_once()
         self.s3.delete_object.assert_called_once_with(Bucket="backup-test", Key=OLD_BACKUP)
+
+    def test_migrated_archive_requires_timeline_records_and_sequence_state(self):
+        for missing in (None, b"TABLE DATA fulbo_parejo player_rating_events owner\n",
+                        b"SEQUENCE SET fulbo_parejo rating_timeline_order owner\n"):
+            with self.subTest(missing=missing):
+                self.setUp()
+                self.timeline_statuses = iter((b"t\n", b"t\n"))
+                self.toc = TOC + (TIMELINE_TOC if missing is None else TIMELINE_TOC.replace(missing, b""))
+                if missing is None:
+                    self.run_backup()
+                    self.s3.put_object.assert_called_once()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "rating timeline"):
+                        self.run_backup()
+                    self.s3.put_object.assert_not_called()
+                    self.s3.delete_object.assert_not_called()
+
+    def test_migration_during_dump_preserves_previous_backup_if_archive_has_no_timeline(self):
+        self.timeline_statuses = iter((b"f\n", b"t\n"))
+        with self.assertRaisesRegex(RuntimeError, "rating timeline"):
+            self.run_backup()
+        self.s3.put_object.assert_not_called()
+        self.s3.delete_object.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -71,6 +71,11 @@ describe('opening a roster by role', () => {
       .resolves.toEqual({ role: 'technical', data: { players: ['private'] } })
   })
 
+  it('does not commit manager data when the account loses privileges during loading', async () => {
+    const role = vi.fn<() => Promise<'technical' | 'player'>>().mockResolvedValueOnce('technical').mockResolvedValue('player')
+    await expect(loadRosterForRole(role, manager, proposal)).rejects.toThrow('El acceso al plantel cambió')
+  })
+
   it('does not load roster data for an unrecognized account', async () => {
     const denyManager = vi.fn(async () => ({ players: [] }))
     const denyProposal = vi.fn(async () => [])

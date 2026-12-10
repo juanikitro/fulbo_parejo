@@ -25,6 +25,12 @@ tar -C infra/railway -cf - backup.py test_backup.py | docker run --rm -i --netwo
 
 En un despliegue autorizado, comprueba el primer cron de las 06:00 UTC y los dos siguientes. Busca `ENCRYPTED_BACKUP_ROUNDTRIP_OK` con marca de tiempo nueva; si no aparece en 26 horas, avisa. No uses únicamente el estado del último deployment. Una verificación de restauración debe ejecutarse por separado, contra un entorno desechable y con permiso para los datos utilizados.
 
+### Línea de tiempo de medias: respaldo y rollback
+
+El respaldo captura si la migración de medias está presente antes y después de `pg_dump`. Un origen anterior a la migración puede respaldarse sin esos objetos; si la migración existe en cualquiera de los dos controles, el TOC debe incluir la definición y los datos de `player_rating_events` y la definición y el estado de `rating_timeline_order`. Si la migración coincidió con la exportación y faltan esos objetos, reintenta después del cambio: el proceso no sube el archivo incompleto ni borra la copia anterior.
+
+En una restauración aislada comprueba las filas de eventos, el par `last_value/is_called` y que el próximo valor de la secuencia continúe el orden. Antes de desplegar, prueba también el procedimiento operativo completo: la selección de esquemas del restaurador existente no incluye `match_proposal_private`, y el servicio de propuestas necesita su esquema, funciones, grants e identidad dedicada. No uses una restauración previa a la migración como reversión de la base activa: perdería eventos nuevos, y el cliente anterior no puede escribir las medias directamente después de restringirse los grants. Conserva una copia previa verificada y coordina una ventana o una corrección hacia adelante que mantenga las escrituras válidas.
+
 ## Orden recomendado de cambios
 
 1. **Backup primero.** Validar el contenedor exacto antes de publicar. En producción, observar el cron y conservar la última copia que ya funciona. Si el fallo persiste, revisar la nueva fase que informa el job, no imprimir el stderr de PostgreSQL ni reducir la validación del backup.

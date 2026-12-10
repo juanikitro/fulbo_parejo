@@ -27,8 +27,12 @@ const migrationSql = (file) => {
     ? sql.replace(/('[0-9a-f-]{36}'), 'superadmin'/, "'50000000-0000-0000-0000-000000000001', 'superadmin'")
     : sql
 }
-psql(read('infra/test/roster-roles/bootstrap.sql'), ...chosen.map((file) => `begin;\n${migrationSql(file)}\ncommit;`),
-  read('infra/test/roster-roles/seed.sql'))
+psql(read('infra/test/roster-roles/bootstrap.sql'), ...chosen.map((file) => `begin;\n${migrationSql(file)}\ncommit;`))
+if (mode === 'green' && migrations.includes('20261210160000_rating_timeline.sql')) {
+  psql(read('supabase/tests/rating_timeline.sql'))
+  console.log('PASS: rating timeline on the combined migration chain')
+}
+psql(read('infra/test/roster-roles/seed.sql'))
 
 const id = (type, n) => `'${type}0000000-0000-0000-0000-00000000000${n}'`
 const [owner, technical, player, outsider] = [1, 2, 3, 4].map((n) => id(1, n))
@@ -58,6 +62,8 @@ psql(
     assertSql(`not exists (select 1 from fulbo_parejo.${table}${table === 'players' ? ` where roster_id = ${first}` : ''})`, `player has no direct ${table} access`)),
   assertSql(`(select count(*) from fulbo_parejo.players where roster_id = ${second}) = 1`, 'same account retains owner rights elsewhere'),
   assertSql(`(select count(*) from fulbo_parejo.list_roster_access(${first})) = 0`, 'player cannot list accesses'),
+  `do $$ begin perform fulbo_parejo.reset_player_learning(${ada});
+     raise exception 'player reset accepted'; exception when insufficient_privilege then null; end $$;`,
   `do $$ begin update fulbo_parejo.players set name = 'Not allowed' where roster_id = ${first};
      if found then raise exception 'player write accepted'; end if; end $$;`,
   `do $$ begin perform fulbo_parejo.record_match(${first}, '[]', '[]', null, 'draw', null, '[]');
@@ -73,6 +79,9 @@ psql(
   assertSql(`(select count(*) from fulbo_parejo.match_participants) = 2`, 'technical history loader'),
   `do $$ begin update fulbo_parejo.players set name = name where id = ${ada};
      if not found then raise exception 'technical write denied'; end if; end $$;`,
+  assertSql(`(select base_rating = 8 and learned_rating = 9 and secondary_position = 'PO'
+    from fulbo_parejo.update_roster_player(${ada}, 'Ada', 8, 'DFC', 'A', '#000000', 'PO', true))`,
+    'technical RPC edits base and position without losing learning'),
   assertSql(`(select count(*) from fulbo_parejo.list_roster_access(${first})) = 3`, 'technical can list accesses'),
   assertSql(`(select expires_at - now() = interval '3 days' from fulbo_parejo.create_roster_invitation(${first}, 'player'))`, 'three day player invite'),
   `do $$ begin perform fulbo_parejo.create_roster_invitation(${first}, 'technical');
@@ -128,6 +137,9 @@ if (transport === 'http') {
     assert.equal(allowed.status, 200);
     assert.equal(allowed.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await allowed.json(), { teamOne: [payload.playerIds[0]], teamTwo: [payload.playerIds[1]], unassigned: null });
+    const reversed = await submit('fixture-player', { ...payload, playerIds: [...payload.playerIds].reverse() });
+    assert.equal(reversed.status, 200);
+    assert.deepEqual(await reversed.json(), { teamOne: [payload.playerIds[0]], teamTwo: [payload.playerIds[1]], unassigned: null });
     assert.equal((await submit('fixture-outsider')).status, 403);
     assert.equal((await submit('invalid')).status, 401);
     assert.equal((await submit('fixture-player', { ...payload, rosterId: ${JSON.stringify(second.slice(1, -1))} })).status, 403);

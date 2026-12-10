@@ -43,3 +43,5 @@ try {
 ```
 
 The harness uses only synthetic accounts, no published ports, a non-persistent database and a stub Auth user endpoint. It checks manager permissions, a player who owns a separate roster, an outsider, invitation and role changes, old match RPC guards, schema grants, and an actual HTTP proposal response. For the database-only baseline, omit the `http` profile and final argument, start `db` only, and use `red` instead of `green`; the missing role projection is the expected failure. Real Auth, the deployed gateway, and signed-in desktop/mobile workflows still need integrated verification.
+
+The integrated client confirms the roster role before choosing a loader and again before publishing the result. Account, roster and detected access changes discard existing drafts and manager-only data. The combined SQL harness checks rating and position changes through the manager RPC and confirms that restricted accounts cannot reset learning. The real HTTP service uses the shared position/chemistry matcher, but only publishes IDs in deterministic order. The browser never calls the manager loader for a roster already resolved as restricted.

@@ -7,8 +7,19 @@ export async function loadRosterForRole<Manager, Catalog>(
   loadCatalog: () => Promise<Catalog>,
 ) {
   const role = await loadRole()
-  if (role === 'player') return { role, catalog: await loadCatalog() }
-  if (role === 'owner' || role === 'technical') return { role, data: await loadManager() }
+  const confirmRole = async () => {
+    if (await loadRole() !== role) throw new Error('El acceso al plantel cambió. Volvé a abrirlo.')
+  }
+  if (role === 'player') {
+    const catalog = await loadCatalog()
+    await confirmRole()
+    return { role, catalog }
+  }
+  if (role === 'owner' || role === 'technical') {
+    const data = await loadManager()
+    await confirmRole()
+    return { role, data }
+  }
   throw new Error('Ya no tenés acceso a este plantel.')
 }
 
