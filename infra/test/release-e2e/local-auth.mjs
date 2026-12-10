@@ -4,9 +4,13 @@ import { createServer } from 'node:http'
 
 const secret = process.env.FIXTURE_JWT
 if (!/^[a-f0-9]{64}$/.test(secret ?? '')) throw new Error('Fixture requires a fresh 256-bit signing key')
+const serviceKey = process.env.FIXTURE_SERVICE
+if (serviceKey?.split('.').length !== 3) throw new Error('Fixture requires a private service token')
 const ttl = 600
-const actors = new Map(['owner', 'technical', 'player', 'outsider'].map((name, index) => [name, {
-  id: '10000000-0000-0000-0000-00000000000' + (index + 1),
+const actors = new Map(['owner', 'technical', 'player', 'outsider', 'superadmin'].map((name, index) => [name, {
+  id: name === 'superadmin'
+    ? '50000000-0000-0000-0000-000000000001'
+    : '10000000-0000-0000-0000-00000000000' + (index + 1),
   aud: 'authenticated', role: 'authenticated',
   email: `${name}@fixture.invalid`, user_metadata: { name }, app_metadata: {},
   created_at: '2026-01-01T00:00:00Z',
@@ -59,7 +63,7 @@ createServer(async (req, res) => {
   const deny = () => json({ message: 'Invalid fixture session' }, 401)
   const session = access.get(req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1])
   const valid = session && session.expires_at > now()
-  const actor = /^\/__fixture\/(owner|technical|player|outsider)$/.exec(url.pathname)?.[1]
+  const actor = url.pathname.startsWith('/__fixture/') ? actors.get(url.pathname.slice('/__fixture/'.length)) : undefined
   if (req.method === 'GET' && ['/__fixture', '/authorize'].includes(url.pathname)) {
     // Never follow redirect_to, even if it was supplied by the actual client.
     // Keep the same-origin form POST's Origin; no-referrer can turn it into null.
@@ -72,11 +76,21 @@ createServer(async (req, res) => {
         req.headers['content-type'] !== 'application/x-www-form-urlencoded') {
       return res.writeHead(403).end()
     }
-    const { user: _user, ...fields } = issue(actors.get(actor))
+    const { user: _user, ...fields } = issue(actor)
     res.writeHead(303, { location: '/#' + new URLSearchParams({ ...fields, type: 'signup' }) }).end()
   } else if (req.method === 'GET' && url.pathname === '/user') {
     if (!valid) return deny()
     json(session.user)
+  } else if (req.method === 'GET' && url.pathname === '/admin/users') {
+    // Candidate Auth SDK calls this via private Caddy only, not from the browser.
+    if (req.headers.authorization !== 'Bearer ' + serviceKey || req.headers.apikey !== serviceKey) return deny()
+    const pageNumber = Number(url.searchParams.get('page') ?? '1')
+    const pageSize = Number(url.searchParams.get('per_page') ?? '100')
+    if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || !Number.isSafeInteger(pageSize) ||
+        pageSize < 1 || pageSize > 100) return json({ message: 'Invalid pagination' }, 400)
+    const users = [...actors.values()]
+    res.setHeader('X-Total-Count', users.length)
+    json({ users: users.slice((pageNumber - 1) * pageSize, pageNumber * pageSize), aud: 'authenticated' })
   } else if (req.method === 'POST' && url.pathname === '/logout') {
     if (!valid) return deny()
     revoke(session)

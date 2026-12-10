@@ -29,6 +29,7 @@ services:
     command: [node, /fixture/local-auth.mjs]
     environment:
       FIXTURE_JWT: ${FIXTURE_JWT:?Use checks.mjs}
+      FIXTURE_SERVICE: ${FIXTURE_SERVICE:?Use checks.mjs}
     volumes:
       - ${FIXTURE_SOURCE:?Use checks.mjs}/local-auth.mjs:/fixture/local-auth.mjs:ro
     networks:
@@ -42,11 +43,20 @@ services:
     networks:
       default:
         aliases: [match-proposals.railway.internal]
+  metrics:
+    image: ${FIXTURE_METRICS_IMAGE:?Use checks.mjs}
+    environment:
+      SUPABASE_URL: http://api:8080
+      SUPABASE_ANON_KEY: ${FIXTURE_ANON:?Use checks.mjs}
+      SUPABASE_SERVICE_ROLE_KEY: ${FIXTURE_SERVICE:?Use checks.mjs}
+    networks:
+      default:
+        aliases: [admin-metrics.railway.internal]
   api:
     image: caddy:2.10.2-alpine
     environment:
       ANON_KEY: ${FIXTURE_ANON:?Use checks.mjs}
-      SERVICE_ROLE_KEY: ${FIXTURE_API_UNUSED:?Use checks.mjs}
+      SERVICE_ROLE_KEY: ${FIXTURE_SERVICE:?Use checks.mjs}
     volumes:
       - ${FIXTURE_SOURCE:?Use checks.mjs}/infra/railway/Caddyfile.api:/etc/caddy/Caddyfile:ro
   web:
@@ -73,6 +83,10 @@ configs:
         handle @loopback {
           handle /__fixture* {
             reverse_proxy auth:9999
+          }
+          @authAdmin path /auth/v1/admin /auth/v1/admin/*
+          handle @authAdmin {
+            respond "Not found" 404
           }
           @api path /auth/v1/* /rest/v1/* /functions/v1/*
           handle @api {

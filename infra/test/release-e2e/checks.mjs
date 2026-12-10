@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -86,27 +86,66 @@ async function smoke(origin, apiKey) {
   assert.equal((await proposal(tokens.outsider)).status, 403, 'outsider cannot build a proposal')
   assert.equal((await proposal('invalid.fixture.token')).status, 401, 'invalid bearer rejected by private service')
   console.log('PASS: compiled app, local sessions, role-scoped PostgREST, redacted private proposal and denials')
+
+  const metrics = (token, action = 'summary') => request('/functions/v1/admin-metrics', {
+    token, body: { action, preset: 'all' },
+  })
+  for (const [token, status] of [[undefined, 401], [tokens.owner, 403], [tokens.technical, 403],
+    [tokens.player, 403], [tokens.outsider, 403]]) {
+    const denial = await json(await metrics(token), status, 'admin metrics authorization')
+    assert.ok(Object.keys(denial).join(',') === 'message' && typeof denial.message === 'string' &&
+      !denial.message.includes('@') && !denial.message.includes('fixture'), 'denial contains only a public message')
+  }
+  const adminLogin = await fetch(origin + '/__fixture/superadmin', {
+    method: 'POST', headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
+    redirect: 'manual', signal: AbortSignal.timeout(8000),
+  })
+  assert.equal(adminLogin.status, 303, 'synthetic superadmin login')
+  const admin = new URLSearchParams(adminLogin.headers.get('location')?.match(/^\/#(.*)$/)?.[1]).get('access_token')
+  assert.ok(admin, 'fixture issued superadmin actor bearer')
+  const access = await json(await metrics(admin, 'access'), 200, 'admin access')
+  assert.ok(access.isAdmin === true && access.role === 'superadmin')
+  const summary = await json(await metrics(admin), 200, 'admin aggregate through the real handler')
+  assert.ok(summary.kpis?.registeredUsers === 5 && summary.kpis?.rosters === 2 &&
+    summary.kpis?.activePlayers === 8 && summary.kpis?.completedMatches === 1, 'aggregate matches the fresh synthetic dataset')
+  assert.ok(!/@fixture\.invalid|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(JSON.stringify(summary)),
+    'aggregate does not include emails or synthetic identifiers')
+  assert.equal((await request('/auth/v1/admin/users', { token: admin })).status, 404, 'Auth admin route not exposed to web')
+  console.log('PASS: admin denies unauthenticated and ordinary actors; synthetic superadmin reads aggregate via Caddy')
 }
 
-const [rev, mode = '--smoke', extra] = process.argv.slice(2)
-if (!/^[0-9a-f]{40}$/.test(rev ?? '') || !['--smoke', '--browser'].includes(mode) || extra ||
+const [rev, mode = '--smoke', overlay, metricsRev, extra] = process.argv.slice(2)
+const sha = /^[0-9a-f]{40}$/
+if (!sha.test(rev ?? '') || !['--smoke', '--browser'].includes(mode) || extra ||
+    (overlay !== undefined && (overlay !== '--metrics-ref' || !sha.test(metricsRev ?? ''))) ||
     (mode === '--browser' && !process.stdin.isTTY)) {
-  throw new Error('Usage (from the repository root): node infra/test/release-e2e/checks.mjs <full local commit SHA> [--smoke|--browser (interactive terminal)]')
+  throw new Error('Usage: node infra/test/release-e2e/checks.mjs <full local commit SHA> [--smoke|--browser] [--metrics-ref <full local commit SHA>]')
 }
 const project = 'fulbo-e2e-' + randomUUID()
 const marker = 'fulbo.fixture.owner'
-const image = project + ':proposal'
+const images = { proposal: 'match-proposals', metrics: 'metrics' }
+const imageTag = (service) => project + ':' + service
 const root = realpathSync(tmpdir())
 const scratch = mkdtempSync(join(root, 'fulbo-release-e2e-'))
 const source = join(scratch, 'source')
 const emptyEnv = join(scratch, 'empty.env')
 const fresh = () => randomBytes(32).toString('hex')
+const jwtKey = fresh()
+const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
+const claims = encode({ alg: 'HS256', typ: 'JWT' }) + '.' + encode({
+  role: 'service_role', exp: Math.floor(Date.now() / 1000) + 4 * 3600,
+})
+const serviceToken = claims + '.' + createHmac('sha256', jwtKey).update(claims).digest('base64url')
+const keys = {
+  FIXTURE_POSTGRES: fresh(), FIXTURE_REST: fresh(), FIXTURE_PROPOSAL: fresh(),
+  FIXTURE_JWT: jwtKey, FIXTURE_ANON: fresh(), FIXTURE_SERVICE: serviceToken,
+}
 const env = {
   ...process.env,
   FIXTURE_SOURCE: source.replaceAll('\\', '/'),
-  FIXTURE_PROPOSAL_IMAGE: image,
-  FIXTURE_POSTGRES: fresh(), FIXTURE_REST: fresh(), FIXTURE_PROPOSAL: fresh(),
-  FIXTURE_JWT: fresh(), FIXTURE_ANON: fresh(), FIXTURE_API_UNUSED: fresh(),
+  FIXTURE_PROPOSAL_IMAGE: imageTag('proposal'),
+  FIXTURE_METRICS_IMAGE: imageTag('metrics'),
+  ...keys,
 }
 // Avoid ambient provider routing/credentials, and do not let Compose discover any .env file.
 for (const key of Object.keys(env)) {
@@ -115,9 +154,7 @@ for (const key of Object.keys(env)) {
 const composeArgs = ['compose', '--env-file', emptyEnv, '-f', join(fixture, 'compose.yml'), '-p', project]
 const label = 'com.docker.compose.project=' + project
 const context = ['--context', 'desktop-linux']
-const safeOutput = (value) => Object.entries(env)
-  .filter(([key]) => /^FIXTURE_/.test(key) && !['FIXTURE_SOURCE', 'FIXTURE_PROPOSAL_IMAGE'].includes(key))
-  .reduce((text, [, secret]) => text.replaceAll(secret, '[fixture value]'), value)
+const safeOutput = (value) => Object.values(keys).reduce((text, key) => text.replaceAll(key, '[fixture value]'), value)
 function run(command, args, { input, optional = false, phase = command } = {}) {
   const result = spawnSync(command, args, { env, encoding: 'utf8', input, timeout: 240_000, maxBuffer: 16 * 1024 * 1024 })
   if (result.status === 0) return result.stdout.trim()
@@ -134,9 +171,12 @@ const networkIds = () => lines(docker(['network', 'ls', '-q', '--no-trunc', '--f
 const ownership = []
 function record() {
   const state = { project, worktree: process.cwd(), runnerPid: process.pid,
-    runnerStartedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(), sourceCommit: rev, context: 'desktop-linux',
+    runnerStartedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(),
+    sourceCommit: rev, metricsCommit: metricsRev ?? rev, context: 'desktop-linux',
     purpose: 'Temporary synthetic release fixture', containers: containerIds(), networks: networkIds(),
-    proposalImage: docker(['image', 'inspect', '-f', '{{.Id}}', image], { optional: true }) ?? null,
+    images: Object.fromEntries(Object.keys(images).map((service) => [
+      imageTag(service), docker(['image', 'inspect', '-f', '{{.Id}}', imageTag(service)], { optional: true }) ?? null,
+    ])),
     teardown: 'Runner finally: verify and remove the recorded exact IDs; no prune or global shutdown' }
   ownership[0] = state
   writeFileSync(join(scratch, 'owner.json'), JSON.stringify(state, null, 2))
@@ -181,10 +221,11 @@ function cleanup() {
     assert.equal(docker(['network', 'inspect', '-f', '{{index .Labels "com.docker.compose.project"}}', id]), project)
     docker(['network', 'rm', id])
   }
-  if (state.proposalImage) {
-    const owner = docker(['image', 'inspect', '-f', '{{index .Config.Labels "' + marker + '"}}', state.proposalImage])
+  for (const [image, id] of Object.entries(state.images)) {
+    if (!id) continue
+    const owner = docker(['image', 'inspect', '-f', '{{index .Config.Labels "' + marker + '"}}', id])
     assert.equal(owner, project, 'never remove a non-fixture image')
-    assert.equal(docker(['image', 'inspect', '-f', '{{.Id}}', image]), state.proposalImage)
+    assert.equal(docker(['image', 'inspect', '-f', '{{.Id}}', image]), id)
     docker(['image', 'rm', image])
     assert.equal(docker(['image', 'inspect', '-f', '{{.Id}}', image], { optional: true }), undefined)
   }
@@ -203,7 +244,9 @@ process.on('SIGTERM', cancel)
 try {
   assert.deepEqual(containerIds(), [], 'project name collision')
   assert.deepEqual(networkIds(), [], 'project network collision')
-  assert.equal(docker(['image', 'inspect', '-f', '{{.Id}}', image], { optional: true }), undefined, 'proposal image tag collision')
+  for (const service of Object.keys(images)) {
+    assert.equal(docker(['image', 'inspect', '-f', '{{.Id}}', imageTag(service)], { optional: true }), undefined, 'fixture image tag collision')
+  }
   record()
   mkdirSync(source)
   mkdirSync(join(source, 'dist'))
@@ -213,19 +256,26 @@ try {
     'infra/railway', 'supabase/migrations', 'infra/test/roster-roles']
   run('git', ['archive', '--format=tar', '-o', archive, rev, ...paths])
   run('tar', ['-xf', archive, '-C', source])
+  if (metricsRev) {
+    run('git', ['archive', '--format=tar', '-o', archive, metricsRev, 'infra/railway/admin-metrics.ts'])
+    run('tar', ['-xf', archive, '-C', source])
+    console.log('Standalone metrics source overlay: ' + metricsRev + ' (not an integrated candidate)')
+  }
   rmSync(archive)
   copyFileSync(join(fixture, 'local-auth.mjs'), join(source, 'local-auth.mjs'))
   for (const tag of ['postgres:17-alpine', 'node:24-bookworm', 'denoland/deno:2.9.8', 'postgrest/postgrest:v12.2.12', 'caddy:2.10.2-alpine']) {
     docker(['image', 'inspect', '-f', '{{.Id}}', tag], { phase: 'required local image ' + tag })
   }
   console.log(`Building local fixture for ${rev}; dependency fetches use public npm only. Owner ledger: ${join(scratch, 'owner.json')}`)
-  docker(['build', '--pull=false', '--label', marker + '=' + project, '-t', image,
-    '-f', join(source, 'infra/railway/Dockerfile.match-proposals'), source], { phase: 'candidate proposal image build' })
-  record()
+  for (const [service, dockerfile] of Object.entries(images)) {
+    docker(['build', '--pull=false', '--label', marker + '=' + project, '-t', imageTag(service),
+      '-f', join(source, 'infra/railway/Dockerfile.' + dockerfile), source], { phase: 'candidate ' + service + ' image build' })
+    record()
+  }
   compose(['up', '-d', '--pull', 'never', '--wait', '--wait-timeout', '45', 'db'])
   record()
   installSchema()
-  compose(['up', '-d', '--pull', 'never', 'rest', 'auth', 'proposal', 'api', 'web'], { phase: 'fixture HTTP services startup' })
+  compose(['up', '-d', '--pull', 'never', 'rest', 'auth', 'proposal', 'metrics', 'api', 'web'], { phase: 'fixture HTTP services startup' })
   record()
   const webId = compose(['ps', '-q', 'web'])
   const webPorts = JSON.parse(docker(['inspect', '-f', '{{json .NetworkSettings.Ports}}', webId]))
