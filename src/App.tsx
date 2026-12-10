@@ -374,6 +374,7 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
     let authEventReceived = false
     const sync = (id: string | null) => {
       if (!live) return
+      if (actor.current !== id) setAdminAccess(null)
       actor.current = id
       setUserId(id)
       setSessionReady(true)
@@ -679,19 +680,21 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const saveNewRoster = async (name: string) => {
     const first = needsRosterSetup && !rosterId
     if (!isAccountCurrent() || (!first && rosterRole !== 'owner')) return
+    const generation = rosterGeneration.current
+    const isCurrent = () => isAccountCurrent() && generation === rosterGeneration.current
     setRosterSaving(true)
     try {
       // Recheck before the first insert, including after an ambiguous earlier response.
       if (first && await retry(() => findExistingRosterId(userId), rosterLoadRetry)) {
-        if (!isAccountCurrent()) return
+        if (!isCurrent()) return
         setNeedsRosterSetup(false)
         setRosterLoading(true)
         setStartupAttempt((attempt) => attempt + 1)
         return
       }
-      if (!isAccountCurrent()) return
+      if (!isCurrent()) return
       const roster = await createRoster(userId, name)
-      if (!isAccountCurrent()) return
+      if (!isCurrent()) return
       setRosters((current) => [...current, roster])
       setNeedsRosterSetup(false)
       setMessage(`“${roster.name}” está listo para cargar jugadores.`)
@@ -705,10 +708,11 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
 
   const saveRosterName = async (name: string) => {
     if (!userId || !rosterId || rosterRole !== 'owner' || !isAccountCurrent()) return
+    const generation = rosterGeneration.current
     setRosterSaving(true)
     try {
       const roster = await renameRoster(rosterId, userId, name)
-      if (!isAccountCurrent() || activeRoster.current !== rosterId) return
+      if (!isAccountCurrent() || generation !== rosterGeneration.current || activeRoster.current !== rosterId) return
       setRosters((current) => current.map((entry) => entry.id === roster.id ? roster : entry))
       setMessage('Nombre del plantel actualizado.')
     } finally { setRosterSaving(false) }

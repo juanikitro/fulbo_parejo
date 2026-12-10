@@ -14,7 +14,7 @@ T6A / S10 restores the public page title, icons, install manifest link and socia
 
 ## Integration seams
 
-- Keep the `useInstallPrompt(userId)` hook, conditional header button and dialog when reconciling `App.tsx`. T6B may call `installPrompt.remindAfterMilestone({ kind: 'first-roster-saved' })` only after the first explicitly created roster is successfully persisted and the initiating account is still current. Do not invoke it on account initialization, auto-provision, invite acceptance, a rename or a failed save. This lane deliberately has no caller for the milestone.
+- The integrated `App.tsx` calls `installPrompt.remindAfterMilestone({ kind: 'first-roster-saved' })` after a successful, explicit first-roster save, only while the initiating account and roster scope remain current. Startup, opening a saved roster, accepting an invite, subsequent creates, renames and failed saves do not call it. The manual entry point continues to use `useInstallPrompt(userId)`.
 - Crawlers that require absolute URLs should be tested against a build using an explicitly verified public frontend origin. The existing Vite build supports `npm run build -- --base=https://<verified-public-origin>/`; this also makes bundle asset URLs absolute, so use only the frontend's own origin. No public origin was verified here, and no deployment settings were changed.
 
 ## Local verification

@@ -1,0 +1,114 @@
+"""Test archive planning and validation without connecting to a service."""
+import unittest
+from unittest.mock import Mock
+
+import restore
+
+TABLES = ("admin_users", "match_participants", "match_results", "matches", "players",
+          "roster_access", "roster_invitations", "roster_preferences", "rosters")
+BASE = tuple(f"{kind} fulbo_parejo {name} postgres"
+             for kind in ("TABLE", "TABLE DATA", "ROW SECURITY") for name in TABLES) + (
+    "TABLE DATA auth users postgres",
+    "TABLE DATA other ignored postgres",
+)
+MIGRATED = (
+    "TABLE fulbo_parejo player_rating_events postgres",
+    "TABLE DATA fulbo_parejo player_rating_events postgres",
+    "SEQUENCE fulbo_parejo rating_timeline_order postgres",
+    "SEQUENCE SET fulbo_parejo rating_timeline_order postgres",
+    "FUNCTION fulbo_parejo update_roster_player(uuid, text, numeric, text, text, text, text, boolean) postgres",
+    "FUNCTION fulbo_parejo reset_player_learning(uuid) postgres",
+    "FUNCTION fulbo_parejo get_roster_role(uuid) postgres",
+    "FUNCTION fulbo_parejo proposal_roster_catalog(uuid) postgres",
+    "SCHEMA - match_proposal_private postgres",
+    "ACL - SCHEMA match_proposal_private postgres",
+    "FUNCTION match_proposal_private roster_role(uuid, uuid) postgres",
+    "FUNCTION match_proposal_private proposal_inputs(uuid, uuid, uuid[]) postgres",
+)
+MIGRATED_RLS = ("ROW SECURITY fulbo_parejo player_rating_events postgres",)
+
+
+def toc(entries):
+    return ("; Archive created\n" + "\n".join(
+        f"{number}; 0 {number} {value}" for number, value in enumerate(entries, 1)
+    )).encode()
+
+
+class RestoreTests(unittest.TestCase):
+    def test_legacy_archive_keeps_scope_and_nine_table_inventory(self):
+        plan = restore.archive_plan(toc(BASE))
+        self.assertEqual(plan.selection, ("--schema=auth", "--schema=fulbo_parejo"))
+        self.assertEqual(plan.tables, tuple(sorted(TABLES)))
+        self.assertFalse(plan.migrated)
+
+    def test_migrated_archive_includes_private_schema_and_exact_rls_inventory(self):
+        plan = restore.archive_plan(toc(BASE + MIGRATED + MIGRATED_RLS))
+        self.assertEqual(plan.selection[-1], "--schema=match_proposal_private")
+        self.assertEqual(plan.tables, tuple(sorted((*TABLES, "player_rating_events"))))
+        self.assertTrue(plan.migrated)
+
+    def test_rejects_partial_archive_and_unrecognized_app_tables(self):
+        for missing in MIGRATED:
+            with self.subTest(missing=missing), self.assertRaisesRegex(RuntimeError, "incomplete"):
+                restore.archive_plan(toc(BASE + tuple(entry for entry in MIGRATED if entry != missing) + MIGRATED_RLS))
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            restore.archive_plan(toc(BASE + ("TABLE fulbo_parejo unexpected postgres",)))
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            restore.archive_plan(toc(tuple(entry for entry in BASE if not entry.startswith("TABLE DATA fulbo_parejo matches "))))
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            restore.archive_plan(toc(BASE + MIGRATED))
+
+    def test_sequence_state_requires_one_exact_setval_and_compares_last_value_and_is_called(self):
+        sql = b"SELECT pg_catalog.setval('fulbo_parejo.rating_timeline_order', 73, false);\n"
+        self.assertEqual(restore.timeline_state(sql), (73, False))
+        for missing_or_ambiguous in (b"", sql + sql):
+            with self.assertRaisesRegex(RuntimeError, "sequence state"):
+                restore.timeline_state(missing_or_ambiguous)
+
+    def test_missing_required_role_denies_restore_before_preparation(self):
+        runner = Mock(side_effect=[toc(BASE + MIGRATED + MIGRATED_RLS), b"0|0|0\n", b"f\n"])
+        with self.assertRaisesRegex(RuntimeError, "dedicated proposal role"):
+            restore.prepare_archive("fixture.dump", ["psql"], runner=runner)
+        self.assertEqual(runner.call_count, 3)
+        self.assertTrue(all("--single-transaction" not in call.args[0] for call in runner.call_args_list))
+
+    def test_private_schema_in_destination_blocks_even_legacy_restore(self):
+        runner = Mock(side_effect=[toc(BASE), b"0|0|1\n"])
+        with self.assertRaisesRegex(RuntimeError, "not empty"):
+            restore.prepare_archive("fixture.dump", ["psql"], runner=runner)
+        self.assertEqual(runner.call_count, 2)
+
+    def test_migrated_archive_recovers_only_private_namespace_metadata_missing_from_scoped_sql(self):
+        from pathlib import Path
+
+        headings = ("COPY auth.users (id) FROM stdin;\n",) + tuple(
+            f"COPY fulbo_parejo.{name} (id) FROM stdin;\n" for name in (*TABLES, "player_rating_events"))
+        data = ("\\.\n".join(headings) + "\\.\n"
+                "SELECT pg_catalog.setval('fulbo_parejo.rating_timeline_order', 8, true);\n").encode()
+        namespace = (b"CREATE SCHEMA match_proposal_private;\n"
+                     b"GRANT USAGE ON SCHEMA match_proposal_private TO fulbo_match_proposal;\n")
+        listing = toc(BASE + MIGRATED + MIGRATED_RLS)
+
+        def runner(args):
+            if "--list" in args:
+                return listing
+            if "--use-list" in args:
+                selected = Path(args[args.index("--use-list") + 1]).read_text().splitlines()
+                self.assertEqual(len(selected), 2)
+                self.assertIn(" SCHEMA - match_proposal_private postgres", selected[0])
+                self.assertIn(" ACL - SCHEMA match_proposal_private postgres", selected[1])
+                return namespace
+            if args[0] == "pg_restore":
+                self.assertEqual(args[2:-1], ["--schema=auth", "--schema=fulbo_parejo", "--schema=match_proposal_private"])
+                return data
+            return b"0|0|0\n" if args[-1] == restore.EMPTY_DESTINATION else b"t\n"
+
+        plan, sql, expected, state = restore.prepare_archive("fixture.dump", ["psql"], runner=runner)
+        self.assertTrue(plan.migrated)
+        self.assertEqual(sql, namespace + b"\n" + data)
+        self.assertEqual(state, (8, True))
+        self.assertEqual(len(expected), 11)
+
+
+if __name__ == "__main__":
+    unittest.main()
