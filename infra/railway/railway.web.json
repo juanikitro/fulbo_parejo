@@ -1,0 +1,29 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "infra/railway/Dockerfile.web",
+    "watchPatterns": [
+      "/src/**",
+      "/public/**",
+      "/index.html",
+      "/tsconfig.json",
+      "/vite.config.ts",
+      "/package.json",
+      "/package-lock.json",
+      "/infra/railway/Caddyfile.api",
+      "/infra/railway/Caddyfile.web",
+      "/infra/railway/Dockerfile.web",
+      "/infra/railway/wait-for-migrations.sh",
+      "/infra/railway/railway.web.json",
+      "/infra/railway/migrate.py",
+      "/infra/railway/migration-baseline.json",
+      "/supabase/migrations/**"
+    ]
+  },
+  "deploy": {
+    "startCommand": "sh /opt/fulbo/wait-for-migrations.sh",
+    "healthcheckPath": "/",
+    "healthcheckTimeout": 300
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "infra/railway/Dockerfile.migrations",
+    "watchPatterns": [
+      "/supabase/migrations/**",
+      "/infra/railway/migrate.py",
+      "/infra/railway/migration-baseline.json",
+      "/infra/railway/migrations-ready.py",
+      "/infra/railway/Dockerfile.migrations",
+      "/infra/railway/railway.migrations.json"
+    ]
+  },
+  "deploy": {
+    "preDeployCommand": [
+      "python3 /app/infra/railway/migrate.py apply"
+    ],
+    "preDeployTimeoutSeconds": 300,
+    "healthcheckPath": "/healthz",
+    "healthcheckTimeout": 90,
+    "numReplicas": 1,
+    "sleepApplication": true
+  }
+}

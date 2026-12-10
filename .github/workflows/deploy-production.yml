@@ -22,7 +22,24 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Exercise private migration readiness and Web startup gate
+        run: |
+          tar -C infra/railway -cf - test_migrations_ready.py migrations-ready.py wait-for-migrations.sh |
+            docker run --rm -i --add-host migrations.railway.internal:127.0.0.1 python:3.12-slim sh -ec '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends curl >/dev/null
+              mkdir /work
+              tar -xf - -C /work
+              cd /work
+              python -B -m unittest -v test_migrations_ready
+            '
+      - name: Build both Railway release images
+        run: |
+          docker build --file infra/railway/Dockerfile.migrations --tag fulbo-migrations:ci .
+          docker build --file infra/railway/Dockerfile.web --tag fulbo-web:ci .
+          docker run --rm --network none --entrypoint caddy fulbo-web:ci validate --config /etc/caddy/Caddyfile
+          migration_fingerprint=$(docker run --rm --network none fulbo-migrations:ci python3 /app/infra/railway/migrate.py fingerprint)
+          test "$migration_fingerprint" = "$(docker run --rm --network none --entrypoint cat fulbo-web:ci /opt/fulbo/migration-fingerprint)"
 
-# Railway builds and tests before switching the frontend deployment.
-# Schema migrations are explicit operations against the dedicated database.
-# This workflow never changes Supabase or deploys to Vercel.
+# Validation only: Railway service settings determine whether deployment is activated.
+# This workflow never changes a database or deploys either image.

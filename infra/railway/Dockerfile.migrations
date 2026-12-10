@@ -1,0 +1,10 @@
+FROM postgres:17.6-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY supabase/migrations ./supabase/migrations
+COPY infra/railway/migrate.py infra/railway/migration-baseline.json infra/railway/migrations-ready.py ./infra/railway/
+USER postgres
+EXPOSE 8080
+# Do not run the base image's PostgreSQL server or init scripts.
+ENTRYPOINT []
+CMD ["python3", "/app/infra/railway/migrations-ready.py"]

@@ -12,7 +12,18 @@ ARG VITE_SUPABASE_PUBLISHABLE_KEY
 ARG VITE_SITE_URL
 RUN npm test && npm run build
 
+FROM python:3.12-alpine AS migration-manifest
+WORKDIR /app
+COPY supabase/migrations ./supabase/migrations
+COPY infra/railway/migrate.py infra/railway/migration-baseline.json ./infra/railway/
+RUN python3 infra/railway/migrate.py fingerprint > /migration-fingerprint
+
 FROM caddy:2.10.2-alpine
+RUN apk add --no-cache curl
 COPY infra/railway/Caddyfile.web /etc/caddy/Caddyfile
 COPY --from=build /app/dist /srv
+COPY --from=migration-manifest /migration-fingerprint /opt/fulbo/migration-fingerprint
+COPY infra/railway/wait-for-migrations.sh /opt/fulbo/
+RUN sed -i 's/\r$//' /opt/fulbo/wait-for-migrations.sh
+# The Railway web config opts in to the wrapper; keep Caddy's default CMD for existing releases.
 EXPOSE 8080
