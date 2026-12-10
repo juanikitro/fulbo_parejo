@@ -20,18 +20,13 @@ import boto3
 from botocore.config import Config
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from archive_contract import archive_plan
+
 RAILWAY_DB_HOST = "postgres.railway.internal"
-REQUIRED_TABLES = ("admin_users", "match_participants", "match_results", "matches",
-                   "players", "roster_access", "roster_invitations", "roster_preferences", "rosters")
-TIMELINE_TOC = (
-    b"TABLE fulbo_parejo player_rating_events ",
-    b"TABLE DATA fulbo_parejo player_rating_events ",
-    b"SEQUENCE fulbo_parejo rating_timeline_order ",
-    b"SEQUENCE SET fulbo_parejo rating_timeline_order ",
-)
 TIMELINE_QUERY = """
     select to_regclass('fulbo_parejo.player_rating_events') is not null
         or to_regclass('fulbo_parejo.rating_timeline_order') is not null
+        or to_regnamespace('match_proposal_private') is not null
         or exists (
             select 1 from pg_catalog.pg_attribute
             where attrelid = to_regclass('fulbo_parejo.matches')
@@ -79,13 +74,7 @@ def rating_timeline_present():
 
 
 def verify_archive_contents(toc, expect_timeline):
-    if (any(f"TABLE DATA fulbo_parejo {name} ".encode() not in toc for name in REQUIRED_TABLES)
-            or b"TABLE DATA auth users " not in toc):
-        raise RuntimeError("Archive does not contain required application and user data")
-    # Independently detect an incomplete timeline in the dump, even if a probe saw the old schema.
-    if (expect_timeline or any(entry in toc for entry in TIMELINE_TOC)) and not all(
-            entry in toc for entry in TIMELINE_TOC):
-        raise RuntimeError("Archive does not contain the complete rating timeline and sequence state")
+    archive_plan(toc, expect_migrated=expect_timeline)
 
 
 def main():

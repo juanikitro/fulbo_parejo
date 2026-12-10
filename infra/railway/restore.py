@@ -4,7 +4,6 @@ Auth remains stopped throughout this rehearsal. Source credentials are not used.
 Only the allowlisted schemas for the detected archive generation are imported.
 """
 import base64
-from dataclasses import dataclass
 import hashlib
 import io
 import json
@@ -19,23 +18,8 @@ import boto3
 from botocore.config import Config
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-APP_TABLES = {
-    "admin_users", "match_participants", "match_results", "matches", "players",
-    "roster_access", "roster_invitations", "roster_preferences", "rosters",
-}
-PRIVATE_NAMESPACE_ENTRIES = (b"SCHEMA - match_proposal_private ", b"ACL - SCHEMA match_proposal_private ")
-POST_PRIVACY_MARKERS = (
-    b"TABLE fulbo_parejo player_rating_events ",
-    b"TABLE DATA fulbo_parejo player_rating_events ",
-    b"SEQUENCE fulbo_parejo rating_timeline_order ",
-    b"SEQUENCE SET fulbo_parejo rating_timeline_order ",
-    b"FUNCTION fulbo_parejo update_roster_player(",
-    b"FUNCTION fulbo_parejo reset_player_learning(",
-    b"FUNCTION fulbo_parejo get_roster_role(",
-    b"FUNCTION fulbo_parejo proposal_roster_catalog(",
-    b"FUNCTION match_proposal_private roster_role(",
-    b"FUNCTION match_proposal_private proposal_inputs(",
-) + PRIVATE_NAMESPACE_ENTRIES
+from archive_contract import archive_plan
+
 EMPTY_DESTINATION = """
 SELECT (SELECT count(*) FROM auth.users),
        (SELECT count(*) FROM pg_namespace WHERE nspname = 'fulbo_parejo'),
@@ -44,37 +28,12 @@ SELECT (SELECT count(*) FROM auth.users),
 DEDICATED_ROLE = """
 SELECT EXISTS (
   SELECT 1 FROM pg_roles r WHERE r.rolname = 'fulbo_match_proposal'
+    AND NOT r.rolcanlogin
     AND NOT (r.rolsuper OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole
              OR r.rolreplication OR r.rolinherit)
     AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid)
 );
 """
-
-
-@dataclass(frozen=True)
-class ArchivePlan:
-    selection: tuple[str, ...]
-    tables: tuple[str, ...]
-    migrated: bool
-
-
-def archive_plan(toc):
-    """Reject unknown application inventories or incomplete migration families."""
-    rows = re.findall(rb"^\d+; \d+ \d+ ([^\r\n]+)", toc, flags=re.MULTILINE)
-    present = [any(row.startswith(entry) for row in rows) for entry in POST_PRIVACY_MARKERS]
-    migrated = any(present) or any(b" match_proposal_private " in row for row in rows)
-    if migrated and not all(present):
-        raise RuntimeError("Archive has an incomplete rating/private proposal migration lineage")
-    expected = APP_TABLES | ({"player_rating_events"} if migrated else set())
-    actual = {row.split()[2].decode("ascii") for row in rows if row.startswith(b"TABLE fulbo_parejo ")}
-    expected_entries = [b"TABLE DATA auth users "] + [
-        f"{kind} fulbo_parejo {table} ".encode()
-        for kind in ("TABLE DATA", "ROW SECURITY") for table in expected
-    ]
-    if actual != expected or any(not any(row.startswith(entry) for row in rows) for entry in expected_entries):
-        raise RuntimeError("Archive application or Auth inventory is incompatible")
-    schemas = ("auth", "fulbo_parejo", "match_proposal_private") if migrated else ("auth", "fulbo_parejo")
-    return ArchivePlan(tuple(f"--schema={schema}" for schema in schemas), tuple(sorted(expected)), migrated)
 
 
 def timeline_state(sql):
@@ -146,13 +105,9 @@ def prepare_archive(dump, psql, runner=run):
         expected_sequence = timeline_state(sql)
         # --schema filters objects *inside* the schema but drops the namespace
         # definition and namespace ACL. Recover those exact two TOC entries.
-        entries = [line for line in toc.splitlines()
-                   if re.sub(rb"^\d+; \d+ \d+ ", b"", line).startswith(PRIVATE_NAMESPACE_ENTRIES)]
-        if len(entries) != len(PRIVATE_NAMESPACE_ENTRIES):
-            raise RuntimeError("Archive has ambiguous private namespace metadata")
         with tempfile.TemporaryDirectory(prefix="fulbo-restore-toc-") as directory:
             selected = Path(directory) / "namespace.list"
-            selected.write_bytes(b"\n".join(entries) + b"\n")
+            selected.write_bytes(b"\n".join(plan.private_namespace_entries) + b"\n")
             namespace = runner(["pg_restore", "--file=-", "--use-list", str(selected), str(dump)])
         if (b"CREATE SCHEMA match_proposal_private;" not in namespace or
                 b"GRANT USAGE ON SCHEMA match_proposal_private TO fulbo_match_proposal;" not in namespace):

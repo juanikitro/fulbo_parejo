@@ -24,6 +24,8 @@ MIGRATED = (
     "ACL - SCHEMA match_proposal_private postgres",
     "FUNCTION match_proposal_private roster_role(uuid, uuid) postgres",
     "FUNCTION match_proposal_private proposal_inputs(uuid, uuid, uuid[]) postgres",
+    "ACL match_proposal_private FUNCTION roster_role(p_actor_id uuid, p_roster_id uuid) postgres",
+    "ACL match_proposal_private FUNCTION proposal_inputs(p_actor_id uuid, p_roster_id uuid, p_selected uuid[]) postgres",
 )
 MIGRATED_RLS = ("ROW SECURITY fulbo_parejo player_rating_events postgres",)
 
@@ -71,6 +73,21 @@ class RestoreTests(unittest.TestCase):
             restore.prepare_archive("fixture.dump", ["psql"], runner=runner)
         self.assertEqual(runner.call_count, 3)
         self.assertTrue(all("--single-transaction" not in call.args[0] for call in runner.call_args_list))
+
+    def test_restore_preflight_requests_a_nologin_role_before_rendering_sql(self):
+        listing = toc(BASE + MIGRATED + MIGRATED_RLS)
+
+        def runner(args):
+            if "--list" in args:
+                return listing
+            if args[-1] == restore.EMPTY_DESTINATION:
+                return b"0|0|0\n"
+            self.assertEqual(args[:2], ["psql", "-c"])
+            self.assertIn("AND NOT r.rolcanlogin", args[-1])
+            return b"f\n"
+
+        with self.assertRaisesRegex(RuntimeError, "dedicated proposal role"):
+            restore.prepare_archive("fixture.dump", ["psql"], runner=runner)
 
     def test_private_schema_in_destination_blocks_even_legacy_restore(self):
         runner = Mock(side_effect=[toc(BASE), b"0|0|1\n"])
