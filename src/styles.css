@@ -97,6 +97,27 @@ html[data-theme='dark'] .notice-toast { border-color: #3c5142; background: #1b2a
 html[data-theme='dark'] .notice-toast button { color: #b8c8ba; } html[data-theme='dark'] .notice-toast button:hover { background: #294032; color: #edf4ed; }
 html[data-theme='dark'] .eyebrow, html[data-theme='dark'] .muted, html[data-theme='dark'] .custom-mode-note, html[data-theme='dark'] .callup-counter, html[data-theme='dark'] .callup-group-label, html[data-theme='dark'] .rating-info-modal p, html[data-theme='dark'] .field-label, html[data-theme='dark'] .picker-field, html[data-theme='dark'] .performance-field legend { color: #b8c8ba; }
 html[data-theme='dark'] .callup-group-label { border-color: #3c5142; }
+
+.match-guests { display: grid; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px dashed #7d896d; }
+.match-guests h3, .match-guests p, .team-swap-groups h3 { margin: 0; }
+.match-guests form { display: grid; gap: 5px; font-size: 13px; }
+.match-guest-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.match-guest-fields input { flex: 1 1 140px; box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid #7d896d; border-radius: 8px; font: inherit; color: inherit; background: transparent; }
+.match-guest-list { display: flex; flex-wrap: wrap; gap: 6px 12px; list-style: none; padding: 0; margin: 0; }
+.match-guest-list li { display: flex; align-items: center; gap: 3px; max-width: 100%; overflow-wrap: anywhere; }
+.match-guest-list .player-chip { flex: 0 1 auto; text-align: left; }
+.match-guest-list .player-chip span { flex: 0 0 22px; }
+.match-guest-fields button, .remove-match-guest, .team-swap-trigger, .team-swap-groups button { min-height: 44px; padding: 6px 10px; border: 1px solid #7d896d; border-radius: 8px; background: transparent; color: inherit; font: inherit; }
+.remove-match-guest, .team-swap-trigger { min-width: 44px; }
+.team-swap-trigger { align-self: center; margin-top: 8px; }
+.team-swap-dialog { box-sizing: border-box; width: min(calc(100% - 24px), 500px); max-height: calc(100dvh - 32px); overflow: auto; color: inherit; }
+.team-swap-dialog:not([open]) { display: none; }
+.team-swap-dialog::backdrop { background: #07130aaa; }
+.team-swap-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.team-swap-groups section { display: grid; align-content: start; gap: 7px; }
+.team-swap-groups button { text-align: left; overflow-wrap: anywhere; }
+.team-swap-groups button[aria-pressed='true'] { background: #ddf4ce; color: #122b1d; border-color: #266343; }
+.versus .team-player-detail { overflow-wrap: anywhere; }
 html[data-theme='dark'] .rating-info-content h3, html[data-theme='dark'] .performance-explanation strong { color: #edf4ed; }
 html[data-theme='dark'] .performance-explanation { color: #b8c8ba; }
 html[data-theme='dark'] .logout-button, html[data-theme='dark'] .invite-button, html[data-theme='dark'] .theme-toggle, html[data-theme='dark'] .custom-mode-toggle, html[data-theme='dark'] .player-chip, html[data-theme='dark'] .player-card, html[data-theme='dark'] .field-label input, html[data-theme='dark'] .field-label select, html[data-theme='dark'] .player-form input, html[data-theme='dark'] .player-form select, html[data-theme='dark'] .result > input, html[data-theme='dark'] .cancel-button, html[data-theme='dark'] .icon-picker button, html[data-theme='dark'] .color-picker button, html[data-theme='dark'] .position-picker button, html[data-theme='dark'] .player-detail-history li { border-color: #3c5142; background: #1b2a20; color: #edf4ed; }

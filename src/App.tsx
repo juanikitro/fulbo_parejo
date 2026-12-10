@@ -1,18 +1,20 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { chemistryPairsFromHistory, chemistryScores, type ChemistryPair } from './domain/chemistry'
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { chemistryPairsFromHistory, chemistryScores, type ChemistryPair, type PairChemistry } from './domain/chemistry'
 import { groupCallupPlayers } from './domain/callup'
 import { performanceLevels, type PerformanceRating, type RecordedResult } from './domain/elo'
 import { parseInitialRating, requestedBaseRating } from './domain/initialRating'
 import { createMatchProposal, findComparableSwap } from './domain/matchmaking'
+import { addMatchGuest, canRecordMatchProposal, createGuestMatchProposal, type GuestMatchPlanner, type GuestMatchProposal, type MatchGuest } from './domain/matchGuests'
 import { describeMatchProposal } from './domain/matchmakingExplanation'
 import { isGoalkeeper, operationalRating, positions, type MatchProposal, type Player, type Position, type Team } from './domain/types'
 import { playerColors, playerIcons, positionLabel } from './data/catalog'
-import { formatMatchShareText } from './lib/matchShare'
+import { formatMatchShareText, formatMatchShareTitle, formatSharedPlayerName, formatShareMovement } from './lib/matchShare'
 import { acceptRosterInvitation, canWriteRoster, createPlayer, createRosterInvitation, ensureRoster, isRosterOwner, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, manageMatchHistory, recordMatch, resetPlayerLearning, setArchived, updatePlayer, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
 import { authErrorMessage } from './lib/authCallback'
 import { isTransientError, retry } from './lib/retry'
 import { browserStorage, clearPendingInvite, readInviteToken, rememberPendingInvite, resolveStartupRoster, type StartupDeps, type StartupRoster } from './lib/rosterStartup'
 import RosterSwitcher from './views/RosterSwitcher'
+import MatchGuestEditor from './views/MatchGuestEditor'
 import { signInWithGoogle, signOut, supabase } from './lib/supabase'
 
 const SquadTab = lazy(() => import('./views/SquadTab'))
@@ -177,18 +179,21 @@ const pitchLayout: Record<Position, { left: number; top: number }> = {
   EI: { left: 18, top: 24 }, DC: { left: 50, top: 24 }, ED: { left: 82, top: 24 },
 }
 
-function pitchCoordinates(player: Player, players: Player[]) {
+type PitchPlayer = Pick<Player, 'id' | 'name' | 'icon' | 'color' | 'preferredPosition'> & { kind?: 'guest' | 'roster' }
+type PitchTeam = { name: string; players: readonly PitchPlayer[]; operationalRating?: number }
+
+function pitchCoordinates(player: PitchPlayer, players: PitchPlayer[]) {
   const layout = player.preferredPosition ? pitchLayout[player.preferredPosition] : { left: 50, top: 50 }
   const matching = players.filter((entry) => entry.preferredPosition === player.preferredPosition)
   const offset = (matching.findIndex((entry) => entry.id === player.id) - (matching.length - 1) / 2) * 14
   return { left: Math.min(90, Math.max(10, layout.left + offset)), top: layout.top }
 }
 
-function Pitch({ team }: { team: Team }) {
+function Pitch({ team }: { team: PitchTeam }) {
   const players = [...team.players].sort((a, b) => Number(isGoalkeeper(b.preferredPosition)) - Number(isGoalkeeper(a.preferredPosition)))
   return <div className="pitch" aria-label={`Cancha ${team.name}`}><span className="centre-circle" />{players.map((player) => {
     const coordinate = pitchCoordinates(player, players)
-    return <div className="pitch-player" key={player.id} style={{ left: `${coordinate.left}%`, top: `${coordinate.top}%` }} title={player.name}><span style={{ backgroundColor: player.color }}>{player.icon}</span><small>{player.name}</small></div>
+    return <div className="pitch-player" key={player.id} style={{ left: `${coordinate.left}%`, top: `${coordinate.top}%` }} title={formatSharedPlayerName(player)}><span aria-hidden="true" style={{ backgroundColor: player.color }}>{player.icon}</span><small>{formatSharedPlayerName(player)}</small></div>
   })}</div>
 }
 
@@ -197,43 +202,105 @@ function downloadJson(players: Player[]) {
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'fulbo-matchmaking.json'; anchor.click(); URL.revokeObjectURL(url)
 }
 
-async function shareMatch(teamOne: Team, teamTwo: Team) {
+async function shareMatch(teamOne: PitchTeam, teamTwo: PitchTeam, options: {
+  rosterName?: string
+  latestOffsets?: ReadonlyMap<string, number>
+  unassigned?: PitchPlayer
+}) {
   const rosterHeight = Math.max(teamOne.players.length, teamTwo.players.length) * 36
-  const pitchTop = 260 + rosterHeight
+  const pitchTop = 286 + rosterHeight + (options.unassigned ? 32 : 0)
+  const text = formatMatchShareText(teamOne, teamTwo, options.unassigned)
   const canvas = document.createElement('canvas'); canvas.width = 1080; canvas.height = pitchTop + 760
-  const context = canvas.getContext('2d')!
+  const context = canvas.getContext('2d')
+  if (!context) { await navigator.clipboard?.writeText(text); return }
   context.fillStyle = '#102e22'; context.fillRect(0, 0, canvas.width, canvas.height)
-  context.fillStyle = '#fff5d6'; context.font = '900 58px Archivo Black, system-ui'; context.textAlign = 'center'; context.fillText('PARTIDO ARMADO', 540, 94)
-  const drawPitch = (team: Team, left: number, accent: string) => {
+  context.font = '900 58px Archivo Black, system-ui'
+  const fulboWidth = context.measureText('Fulbo').width
+  const wordmarkLeft = 540 - (fulboWidth + context.measureText('Parejo').width) / 2
+  context.textAlign = 'left'
+  context.fillStyle = '#fff5d6'; context.fillText('Fulbo', wordmarkLeft, 80)
+  context.fillStyle = '#ef4444'; context.fillText('Parejo', wordmarkLeft + fulboWidth, 80)
+  context.fillStyle = '#c9d7bf'; context.font = '700 24px Manrope, system-ui'; context.textAlign = 'center'
+  context.fillText(formatMatchShareTitle(options.rosterName), 540, 120, 940)
+  const drawPitch = (team: PitchTeam, left: number, accent: string) => {
     const top = pitchTop; const size = 400
     context.fillStyle = '#20744b'; context.fillRect(left, top, size, 690)
     context.fillStyle = '#1a6741'; for (let stripe = 0; stripe < 8; stripe += 2) context.fillRect(left + stripe * 50, top, 50, 690)
     context.strokeStyle = '#d9f2c3'; context.lineWidth = 7; context.strokeRect(left + 8, top + 8, size - 16, 674); context.beginPath(); context.moveTo(left, top + 345); context.lineTo(left + size, top + 345); context.stroke(); context.beginPath(); context.arc(left + 200, top + 345, 60, 0, Math.PI * 2); context.stroke()
-    context.fillStyle = accent; context.fillRect(left, pitchTop - 78, size, 54); context.fillStyle = '#172018'; context.font = '900 28px Manrope, system-ui'; context.fillText(`${team.name} · ${fmt(team.operationalRating / team.players.length)}`, left + 200, pitchTop - 41)
+    const title = team.operationalRating === undefined ? team.name : `${team.name} · ${fmt(team.operationalRating / team.players.length)}`
+    context.fillStyle = accent; context.fillRect(left, pitchTop - 78, size, 54); context.fillStyle = '#172018'; context.font = '900 28px Manrope, system-ui'; context.fillText(title, left + 200, pitchTop - 41, 376)
     const players = [...team.players].sort((a, b) => Number(isGoalkeeper(b.preferredPosition)) - Number(isGoalkeeper(a.preferredPosition)))
     players.forEach((player) => {
       const coordinate = pitchCoordinates(player, players)
       const x = left + (coordinate.left / 100) * size; const y = top + (coordinate.top / 100) * 690
       context.fillStyle = player.color; context.beginPath(); context.arc(x, y, 27, 0, Math.PI * 2); context.fill(); context.strokeStyle = '#fffbed'; context.lineWidth = 4; context.stroke()
       context.fillStyle = '#172018'; context.font = '22px system-ui'; context.fillText(player.icon, x, y + 8)
-      context.fillStyle = '#fffbed'; context.font = '800 16px Manrope, system-ui'; context.fillText(player.name, x, y - 39)
+      context.fillStyle = '#fffbed'; context.font = '800 16px Manrope, system-ui'; context.fillText(formatSharedPlayerName(player), x, y - 39, 110)
     })
   }
-  const drawRoster = (team: Team, left: number) => {
+  const drawRoster = (team: PitchTeam, left: number) => {
     context.textAlign = 'left'; context.fillStyle = '#fff5d6'; context.font = '800 26px Manrope, system-ui'
-    team.players.forEach((player, index) => context.fillText(`• ${player.name}`, left, 164 + index * 36))
+    team.players.forEach((player, index) => {
+      const y = 164 + index * 36
+      const label = `• ${formatSharedPlayerName(player)}`
+      const movement = player.kind === 'guest' ? null : formatShareMovement(options.latestOffsets?.get(player.id))
+      context.fillStyle = '#fff5d6'; context.fillText(label, left, y, movement ? 300 : 400)
+      if (movement) {
+        context.fillStyle = movement.color
+        context.fillText(movement.text, left + Math.min(context.measureText(label).width, 300) + 14, y, 86)
+      }
+    })
     context.textAlign = 'center'
   }
   drawRoster(teamOne, 70); drawRoster(teamTwo, 610)
+  if (options.unassigned) {
+    context.fillStyle = '#fff5d6'; context.font = '800 24px Manrope, system-ui'
+    context.fillText(`Sin asignar: ${formatSharedPlayerName(options.unassigned)}`, 540, 164 + rosterHeight, 940)
+  }
   drawPitch(teamOne, 70, '#ffb36e'); drawPitch(teamTwo, 610, '#9dc4ff')
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
-  const text = formatMatchShareText(teamOne, teamTwo)
-  if (blob && navigator.canShare?.({ files: [new File([blob], 'partido.png', { type: 'image/png' })] })) { await navigator.share({ files: [new File([blob], 'partido.png', { type: 'image/png' })] }); return }
-  await navigator.clipboard?.writeText(text)
+  const file = blob && new File([blob], 'partido.png', { type: 'image/png' })
+  if (file && navigator.share && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return }
+    catch (error) { if (error instanceof DOMException && error.name === 'AbortError') return }
+  }
+  try { await navigator.clipboard?.writeText(text) }
+  catch (error) { if (!blob) throw error }
   if (blob) { const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'partido.png'; anchor.click(); URL.revokeObjectURL(url) }
 }
 
-export default function App() {
+type MatchSide = 'teamOne' | 'teamTwo'
+type SwapSelection = { playerId: string; team: MatchSide }
+
+function TeamSwapDialog({ teams, manual, selection, onClose, onSelect }: {
+  teams: Record<MatchSide, PitchTeam>
+  manual: boolean
+  selection: SwapSelection | null
+  onClose: () => void
+  onSelect: (id: string, team: MatchSide) => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    return () => element.close()
+  }, [])
+  return <dialog className="result-modal team-swap-dialog" ref={dialog} aria-labelledby="team-swap-title" onCancel={(event) => { event.preventDefault(); onClose() }}>
+    <div className="form-heading"><h2 id="team-swap-title">Cambiar jugadores</h2>
+      <button type="button" aria-label="Cerrar cambios de jugadores" onClick={onClose}>×</button></div>
+    <p>{manual ? 'Elegí un jugador de cada equipo para intercambiarlos.' : 'Elegí un jugador y la app buscará un cambio compatible.'}</p>
+    <div className="team-swap-groups">{(['teamOne', 'teamTwo'] as const).map((side) => <section key={side}>
+      <h3>{teams[side].name}</h3>
+      {teams[side].players.map((player) => <button type="button" key={player.id}
+        aria-pressed={manual ? selection?.playerId === player.id && selection.team === side : undefined}
+        onClick={() => onSelect(player.id, side)}>{formatSharedPlayerName(player)}</button>)}
+    </section>)}</div>
+  </dialog>
+}
+
+type AppGuestMatchPlanner = (...args: [...Parameters<GuestMatchPlanner>, PairChemistry]) => ReturnType<GuestMatchPlanner>
+
+export default function App({ planGuestMatch }: { planGuestMatch?: AppGuestMatchPlanner }) {
   const configured = Boolean(supabase)
   const [tab, setTab] = useState<Tab>('match')
   const [themePreference, setThemePreference] = useState<ThemePreference>(loadThemePreference)
@@ -248,6 +315,9 @@ export default function App() {
   const [latestOffsets, setLatestOffsets] = useState(new Map<string, number>())
   const [chemistryPairs, setChemistryPairs] = useState<ChemistryPair[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [guests, setGuests] = useState<MatchGuest[]>([])
+  const [guestProposal, setGuestProposal] = useState<GuestMatchProposal | null>(null)
+  const [teamSwapOpen, setTeamSwapOpen] = useState(false)
   const [proposal, setProposal] = useState<MatchProposal | null>(null)
   const [balancedProposal, setBalancedProposal] = useState<MatchProposal | null>(null)
   const [customMode, setCustomMode] = useState(false)
@@ -306,7 +376,11 @@ export default function App() {
     let live = true
     const sync = (id: string | null) => {
       if (!live) return
-      if (authenticatedUserId.current !== id) setRosterLoading(Boolean(id))
+      if (authenticatedUserId.current !== id) {
+        setRosterLoading(Boolean(id))
+        setSelected(new Set()); setGuests([]); setGuestProposal(null); setProposal(null); setTeamSwapOpen(false)
+        setManualSelection(null); setPendingResult(null)
+      }
       authenticatedUserId.current = id
       setUserId(id)
       setSessionReady(true)
@@ -371,7 +445,7 @@ export default function App() {
       try {
         const [loadedPlayers, loadedHistory, loadedOffsets, loadedChemistry, owner, canManage] = await retry(() => Promise.all([loadPlayers(rosterId), loadHistory(rosterId), loadLatestPlayerOffsets(rosterId), loadChemistryHistory(rosterId), isRosterOwner(rosterId, userId), canWriteRoster(rosterId)]), rosterLoadRetry)
         if (live) {
-          setIsOwner(owner); setCanManageRatings(canManage); setPlayers(loadedPlayers); setLatestOffsets(loadedOffsets); setChemistryPairs(chemistryPairsFromHistory(loadedChemistry)); setSelected(new Set()); setProposal(null); setBalancedProposal(null); setCustomMode(false); setManualSelection(null); setHistory(loadedHistory.entries); setHistoryHasMore(loadedHistory.hasMore)
+          setIsOwner(owner); setCanManageRatings(canManage); setPlayers(loadedPlayers); setLatestOffsets(loadedOffsets); setChemistryPairs(chemistryPairsFromHistory(loadedChemistry)); setSelected(new Set()); setGuests([]); setGuestProposal(null); setProposal(null); setBalancedProposal(null); setCustomMode(false); setManualSelection(null); setTeamSwapOpen(false); setPendingResult(null); setHistory(loadedHistory.entries); setHistoryHasMore(loadedHistory.hasMore)
         }
       } catch (error) { if (live) setMessage(error instanceof Error ? error.message : 'No se pudo cargar tu plantel.') }
       finally { if (live) setRosterLoading(false) }
@@ -382,21 +456,56 @@ export default function App() {
 
   const active = players.filter((player) => !player.archived)
   const selectedPlayers = players.filter((player) => selected.has(player.id) && !player.archived)
+  const selectedGuests = guests.filter((guest) => selected.has(guest.id))
+  const match = guestProposal ?? proposal
+  const officialProposal = canRecordMatchProposal(match) ? match : null
+  const rosterName = rosters.find(({ id }) => id === rosterId)?.name
   const mean = (team: Team) => team.operationalRating / team.players.length
-  const discardProposal = () => { setProposal(null); setBalancedProposal(null); setCustomMode(false); setManualSelection(null); setPendingResult(null); setGoalDifference(''); setPerformanceRatings(new Map()); setGoalDrafts(new Map()) }
+  const discardProposal = () => { setGuestProposal(null); setProposal(null); setBalancedProposal(null); setCustomMode(false); setManualSelection(null); setTeamSwapOpen(false); setPendingResult(null); setGoalDifference(''); setPerformanceRatings(new Map()); setGoalDrafts(new Map()) }
+  const toggleCallup = (id: string) => {
+    setSelected((current) => {
+      const next = new Set(current)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+    discardProposal()
+  }
+  const addGuest = (name: string) => {
+    const next = addMatchGuest(guests, name)
+    if (next === guests) return
+    setGuests(next)
+    toggleCallup(next[next.length - 1]!.id)
+  }
+  const removeGuest = (id: MatchGuest['id']) => {
+    setGuests((current) => current.filter((guest) => guest.id !== id))
+    if (selected.has(id)) toggleCallup(id)
+  }
   const selectRoster = (nextRosterId: string) => {
     if (nextRosterId === rosterId) return
-    if ((selected.size > 0 || proposal) && !window.confirm('¿Cambiar de plantel? Se descartan la convocatoria y los equipos armados.')) return
-    closePlayerDetail(); discardProposal(); setCanManageRatings(false); setSelected(new Set()); setPlayers([]); setHistory([]); setHistoryHasMore(false); setRosterId(nextRosterId)
+    if ((selected.size > 0 || guests.length > 0 || match) && !window.confirm('¿Cambiar de plantel? Se descartan la convocatoria y los equipos armados.')) return
+    closePlayerDetail(); setCanManageRatings(false); discardProposal(); setSelected(new Set()); setGuests([]); setPlayers([]); setHistory([]); setHistoryHasMore(false); setRosterId(nextRosterId)
     if (userId) void saveActiveRosterId(userId, nextRosterId).catch(() => setMessage('No pudimos recordar este plantel para tu próximo ingreso.'))
   }
   const makeTeams = () => {
+    discardProposal()
+    const chemistry = chemistryScores(chemistryPairs)
     try {
-      const next = createMatchProposal(selectedPlayers, chemistryScores(chemistryPairs), chemistryScores(chemistryPairs, { sufficientEvidenceOnly: true }))
-      setProposal(next); setBalancedProposal(next); setCustomMode(false); setManualSelection(null)
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'No se pudo armar el partido.')
-    }
+      if (selectedGuests.length) {
+        if (!planGuestMatch) throw new Error('El armado con invitados todavía no está disponible.')
+        setGuestProposal(createGuestMatchProposal(selectedPlayers, selectedGuests, (roster, guests) => planGuestMatch(roster, guests, chemistry)))
+      } else {
+        const next = createMatchProposal(selectedPlayers, chemistry, chemistryScores(chemistryPairs, { sufficientEvidenceOnly: true }))
+        setProposal(next); setBalancedProposal(next)
+      }
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo armar el partido.') }
+  }
+  const shareProposal = () => {
+    if (!match) return
+    void shareMatch(match.teamOne, match.teamTwo, {
+      rosterName,
+      latestOffsets: officialProposal ? latestOffsets : undefined,
+      unassigned: guestProposal?.unassigned,
+    }).catch(() => setMessage('No se pudo compartir el partido.'))
   }
   const swapDirectly = (oneId: string, twoId: string) => {
     if (!proposal) return
@@ -409,10 +518,22 @@ export default function App() {
   const selectManualPlayer = (playerId: string, team: 'teamOne' | 'teamTwo') => {
     if (!manualSelection) { setManualSelection({ playerId, team }); setMessage('Modo custom: elegí un jugador del otro equipo para intercambiar.'); return }
     if (manualSelection.team === team) { setManualSelection({ playerId, team }); setMessage('Elegí ahora un jugador del otro equipo.'); return }
-    swapDirectly(team === 'teamOne' ? playerId : manualSelection.playerId, team === 'teamTwo' ? playerId : manualSelection.playerId)
+    const oneId = team === 'teamOne' ? playerId : manualSelection.playerId
+    const twoId = team === 'teamTwo' ? playerId : manualSelection.playerId
+    if (guestProposal) {
+      const first = guestProposal.teamOne.players.find((player) => player.id === oneId)
+      const second = guestProposal.teamTwo.players.find((player) => player.id === twoId)
+      if (!first || !second) return
+      setGuestProposal({
+        ...guestProposal,
+        teamOne: { ...guestProposal.teamOne, players: guestProposal.teamOne.players.map((player) => player.id === oneId ? second : player) },
+        teamTwo: { ...guestProposal.teamTwo, players: guestProposal.teamTwo.players.map((player) => player.id === twoId ? first : player) },
+      })
+    } else swapDirectly(oneId, twoId)
     setManualSelection(null)
   }
   const swapComparable = (playerId: string, source: 'teamOne' | 'teamTwo') => {
+    if (guestProposal) { selectManualPlayer(playerId, source); return }
     if (!proposal) return
     if (customMode) { selectManualPlayer(playerId, source); return }
     const origin = source === 'teamOne' ? proposal.teamOne : proposal.teamTwo
@@ -436,8 +557,8 @@ export default function App() {
     setEditorOpen(true)
   }
   const openResultEditor = (result: RecordedResult) => {
-    if (!proposal) return
-    setPerformanceRatings(new Map([...proposal.teamOne.players, ...proposal.teamTwo.players].map((player) => [player.id, 0] as const)))
+    if (!officialProposal || selectedGuests.length) return
+    setPerformanceRatings(new Map([...officialProposal.teamOne.players, ...officialProposal.teamTwo.players].map((player) => [player.id, 0] as const)))
     setGoalDrafts(new Map())
     setPendingResult(result)
   }
@@ -509,12 +630,12 @@ export default function App() {
     try { await setArchived(player.id, true); setPlayers((current) => current.map((entry) => entry.id === player.id ? { ...entry, archived: true } : entry)); setSelected((current) => { const next = new Set(current); next.delete(player.id); return next }); discardProposal() } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo archivar el jugador.') }
   }
   const record = async (result: RecordedResult) => {
-    if (!proposal || !rosterId) return
+    if (!officialProposal || selectedGuests.length || !rosterId) return
     setSaving(true)
     try {
       const margin = goalDifference === '' ? undefined : Number(goalDifference)
       if (margin !== undefined && (!Number.isInteger(margin) || margin < 0)) throw new Error('La diferencia de goles debe ser un entero positivo.')
-      await recordMatch(rosterId, proposal.teamOne, proposal.teamTwo, proposal.unassigned?.id, result, margin, performanceRatings, parseGoalDrafts(goalDrafts))
+      await recordMatch(rosterId, officialProposal.teamOne, officialProposal.teamTwo, officialProposal.unassigned?.id, result, margin, performanceRatings, parseGoalDrafts(goalDrafts))
       const [updatedPlayers, updatedHistory, updatedOffsets, updatedChemistry] = await Promise.all([loadPlayers(rosterId), loadHistory(rosterId), loadLatestPlayerOffsets(rosterId), loadChemistryHistory(rosterId)])
       setPlayers(updatedPlayers); setHistory(updatedHistory.entries); setHistoryHasMore(updatedHistory.hasMore); setLatestOffsets(updatedOffsets); setChemistryPairs(chemistryPairsFromHistory(updatedChemistry)); discardProposal(); setMessage('Resultado guardado y medias actualizadas.')
     } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo registrar el resultado.') } finally { setSaving(false) }
@@ -567,11 +688,78 @@ export default function App() {
     {message && <NoticeToast message={message} onClose={() => setMessage(null)} />}
     <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && rosters.length > 1 ? <RosterSwitcher currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading} onSelect={selectRoster} /> : null}</div><div className="header-actions"><SystemHelpButton onOpen={() => setRatingInfoOpen(true)} /><ThemeSelector preference={themePreference} onChange={changeThemePreference} />{isOwner && <button className="invite-button" aria-label="Invitar al plantel" title="Invitar al plantel" disabled={saving} onClick={() => void invite()}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
     {tab === 'squad' && <Suspense fallback={<TabLoader />}><SquadTab activePlayers={active} players={players} latestOffsets={latestOffsets} onCreatePlayer={() => openPlayerEditor()} onOpenPlayerDetail={openPlayerDetail} onEditPlayer={openPlayerEditor} onArchivePlayer={archive} onExport={() => downloadJson(players)} /></Suspense>}
-    {tab === 'match' && (rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> : <section className="match-flow"><section className="panel callup"><div className="panel-heading"><div><p className="eyebrow">1 · CONVOCATORIA</p><h2>¿Quiénes vinieron?</h2><p className="callup-counter">👥 {selectedPlayers.length} de {active.length} confirmados</p></div><div className="callup-actions"><button className="make-teams-button" onClick={makeTeams}>Armar equipos →</button>{proposal && <button className={customMode ? 'custom-mode-toggle active' : 'custom-mode-toggle'} aria-label="Activar modo custom" title="Modo custom" onClick={() => { const next = !customMode; setCustomMode(next); setManualSelection(null); setMessage(next ? 'Modo custom activo: tocá un jugador de cada equipo para intercambiarlos libremente.' : 'Modo equilibrado activo.') }}>{customMode ? '✦' : '🛠️'}</button>}</div></div><div className="callup-groups">{groupCallupPlayers(active).map((group) => <section className="callup-group" key={group.label}><p className="callup-group-label">{group.label}</p><div className="callup-group-chips">{group.players.map((player) => <button className={selected.has(player.id) ? 'player-chip selected' : 'player-chip'} key={player.id} onClick={() => setSelected((current) => { const next = new Set(current); next.has(player.id) ? next.delete(player.id) : next.add(player.id); return next })}><span style={{ backgroundColor: player.color }}>{player.icon}</span>{player.name}</button>)}</div></section>)}</div>{active.length === 0 && <p className="muted">Primero cargá los jugadores desde Plantel.</p>}</section>
-      {proposal && <><section className="versus"><div className="team-card orange"><p className="eyebrow">{proposal.teamOne.name}</p><h2>{fmt(mean(proposal.teamOne))}</h2><span>media operativa</span>{proposal.teamOne.players.map((player) => <div className="team-player" key={player.id}><button type="button" className="team-player-detail" aria-label={`Ver ficha de ${player.name}`} onClick={() => void openPlayerDetail(player)}><i style={{ backgroundColor: player.color }}>{player.icon}</i>{player.name}</button><button type="button" className="team-player-swap" aria-label={`Cambiar a ${player.name} de equipo`} onClick={() => swapComparable(player.id, 'teamOne')}><span className="team-player-details"><OffsetIndicator offset={latestOffsets.get(player.id)} /><small>{fmt(operationalRating(player))}</small></span>↔</button></div>)}</div><div className="vs">VS <MatchmakingExplanationControl proposal={proposal} manuallyAdjusted={proposal !== balancedProposal} /></div><div className="team-card blue"><p className="eyebrow">{proposal.teamTwo.name}</p><h2>{fmt(mean(proposal.teamTwo))}</h2><span>media operativa</span>{proposal.teamTwo.players.map((player) => <div className="team-player" key={player.id}><button type="button" className="team-player-detail" aria-label={`Ver ficha de ${player.name}`} onClick={() => void openPlayerDetail(player)}><i style={{ backgroundColor: player.color }}>{player.icon}</i>{player.name}</button><button type="button" className="team-player-swap" aria-label={`Cambiar a ${player.name} de equipo`} onClick={() => swapComparable(player.id, 'teamTwo')}><span className="team-player-details"><OffsetIndicator offset={latestOffsets.get(player.id)} /><small>{fmt(operationalRating(player))}</small></span>↔</button></div>)}</div></section>{proposal.unassigned && <p className="unassigned">Sin asignar: <strong>{proposal.unassigned.name}</strong></p>}<section className="panel pitch-panel"><div className="panel-heading"><div><p className="eyebrow">2 · PIZARRA</p><h2>Cancha del partido</h2></div><button onClick={() => void shareMatch(proposal.teamOne, proposal.teamTwo)}>Compartir ↗</button></div><div className="pitches"><Pitch team={proposal.teamOne} /><Pitch team={proposal.teamTwo} /></div></section><section className="panel result"><p className="eyebrow">3 · RESULTADO</p><h2>¿Quién ganó?</h2><div className="result-actions"><button className="orange-result" disabled={saving} onClick={() => openResultEditor('teamOne')}>Ganó Claro</button><button className="draw-result" disabled={saving} onClick={() => openResultEditor('draw')}>Empate</button><button className="blue-result" disabled={saving} onClick={() => openResultEditor('teamTwo')}>Ganó Oscuro</button></div></section></>}</section>)}
+    {tab === 'match' && (rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> : <section className="match-flow">
+      <section className="panel callup">
+        <div className="panel-heading">
+          <div><p className="eyebrow">1 · CONVOCATORIA</p><h2>¿Quiénes vinieron?</h2>
+            <p className="callup-counter">👥 {selectedPlayers.length} de {active.length} del plantel{guests.length > 0 ? ` · ${selectedGuests.length} invitados` : ''}</p>
+          </div>
+          <div className="callup-actions">
+            <button type="button" className="make-teams-button" disabled={saving} onClick={makeTeams}>Armar equipos →</button>
+            {officialProposal && <button type="button" className={customMode ? 'custom-mode-toggle active' : 'custom-mode-toggle'} aria-label="Activar modo custom" aria-pressed={customMode} title="Modo custom" onClick={() => {
+              const next = !customMode
+              setCustomMode(next); setManualSelection(null)
+              setMessage(next ? 'Modo custom activo: tocá un jugador de cada equipo para intercambiarlos libremente.' : 'Modo equilibrado activo.')
+            }}>{customMode ? '✦' : '🛠️'}</button>}
+          </div>
+        </div>
+        <div className="callup-groups">{groupCallupPlayers(active).map((group) => <section className="callup-group" key={group.label}>
+          <p className="callup-group-label">{group.label}</p>
+          <div className="callup-group-chips">{group.players.map((player) => <button type="button" className={selected.has(player.id) ? 'player-chip selected' : 'player-chip'}
+            aria-pressed={selected.has(player.id)} key={player.id} onClick={() => toggleCallup(player.id)}>
+            <span style={{ backgroundColor: player.color }}>{player.icon}</span>{player.name}
+          </button>)}</div>
+        </section>)}</div>
+        {active.length === 0 && <p className="muted">Todavía no hay jugadores en el plantel.</p>}
+        <MatchGuestEditor key={rosterId ?? userId} guests={guests} selected={selected} onAdd={addGuest} onToggle={toggleCallup} onRemove={removeGuest} />
+      </section>
+      {match && <>
+        <section className="versus">
+          {(['teamOne', 'teamTwo'] as const).map((side, index) => {
+            const team = match[side]
+            const ratedTeam = officialProposal?.[side]
+            return <Fragment key={side}><div className={index === 0 ? 'team-card orange' : 'team-card blue'}>
+              <p className="eyebrow">{team.name}</p>
+              {ratedTeam && <><h2>{fmt(mean(ratedTeam))}</h2><span>media operativa</span></>}
+              {team.players.map((player) => {
+                const ratedPlayer = 'baseRating' in player ? player : null
+                return <div className="team-player" key={player.id}>
+                  {ratedPlayer ? <button type="button" className="team-player-detail" aria-label={`Ver ficha de ${player.name}`} onClick={() => void openPlayerDetail(ratedPlayer)}>
+                    <i aria-hidden="true" style={{ backgroundColor: player.color }}>{player.icon}</i>{player.name}
+                  </button> : <span className="team-player-detail"><i aria-hidden="true" style={{ backgroundColor: player.color }}>{player.icon}</i>{formatSharedPlayerName(player)}</span>}
+                  {ratedPlayer && <button type="button" className="team-player-swap" aria-label={`Cambiar a ${player.name} de equipo`} onClick={() => swapComparable(player.id, side)}>
+                    <span className="team-player-details"><OffsetIndicator offset={latestOffsets.get(player.id)} /><small>{fmt(operationalRating(ratedPlayer))}</small></span>↔
+                  </button>}
+                </div>
+              })}
+            </div>{index === 0 && <div className="vs">VS {officialProposal && <MatchmakingExplanationControl proposal={officialProposal} manuallyAdjusted={officialProposal !== balancedProposal} />}
+              <button type="button" className="team-swap-trigger" aria-label="Abrir cambios de jugadores" aria-haspopup="dialog"
+                onClick={() => setTeamSwapOpen(true)}>↔</button>
+            </div>}</Fragment>
+          })}
+        </section>
+        {match.unassigned && <p className="unassigned">No asignado para maximizar equilibrio: <strong>{formatSharedPlayerName(match.unassigned)}</strong></p>}
+        <section className="panel pitch-panel">
+          <div className="panel-heading"><div><p className="eyebrow">2 · PIZARRA</p><h2>Cancha del partido</h2></div><button type="button" onClick={shareProposal}>Compartir ↗</button></div>
+          <div className="pitches"><Pitch team={match.teamOne} /><Pitch team={match.teamTwo} /></div>
+        </section>
+        <section className="panel result"><p className="eyebrow">3 · RESULTADO</p>
+          {officialProposal && !selectedGuests.length ? <>
+            <h2>¿Quién ganó?</h2>
+            <div className="result-actions">
+              <button type="button" className="orange-result" disabled={saving} onClick={() => openResultEditor('teamOne')}>Ganó Claro</button>
+              <button type="button" className="draw-result" disabled={saving} onClick={() => openResultEditor('draw')}>Empate</button>
+              <button type="button" className="blue-result" disabled={saving} onClick={() => openResultEditor('teamTwo')}>Ganó Oscuro</button>
+            </div>
+          </> : <p>Podés compartir este armado, pero no registrar un resultado oficial con invitados, incluso si quedaron sin asignar.</p>}
+        </section>
+      </>}
+    </section>)}
     {tab === 'history' && <Suspense fallback={<TabLoader />}><HistoryTab history={history} saving={saving} hasMore={historyHasMore} loadingMore={historyLoadingMore} onEdit={openHistoryEditor} onDelete={deleteHistoryEntry} onLoadMore={loadMoreHistory} /></Suspense>}
     {editorOpen && <PlayerEditor draft={draft} editingPlayer={editingPlayer} saving={saving} onClose={() => setEditorOpen(false)} onSubmit={(event) => void savePlayer(event)} onChange={setDraft} />}
-    {pendingResult && proposal && <ResultEditor result={pendingResult} goalDifference={goalDifference} saving={saving} participants={[...proposal.teamOne.players, ...proposal.teamTwo.players]} performanceRatings={performanceRatings} goalDrafts={goalDrafts} onPlayerGoalsChange={setPlayerGoals} onClose={closeResultEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onSave={() => void record(pendingResult)} />}
+    {pendingResult && officialProposal && !selectedGuests.length && <ResultEditor result={pendingResult} goalDifference={goalDifference} saving={saving} participants={[...officialProposal.teamOne.players, ...officialProposal.teamTwo.players]} performanceRatings={performanceRatings} goalDrafts={goalDrafts} onPlayerGoalsChange={setPlayerGoals} onClose={closeResultEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onSave={() => void record(pendingResult)} />}
+    {teamSwapOpen && match && <TeamSwapDialog teams={match} manual={customMode || Boolean(guestProposal)} selection={manualSelection}
+      onClose={() => { setTeamSwapOpen(false); setManualSelection(null) }} onSelect={swapComparable} />}
     {editingHistory && <ResultEditor result={historyResult} goalDifference={goalDifference} saving={saving} participants={historyParticipants} performanceRatings={performanceRatings} goalDrafts={goalDrafts} existingGoals={new Map(editingHistory.playerOffsets.map(({ playerId, goals }) => [playerId, goals]))} onPlayerGoalsChange={setPlayerGoals} onClose={closeHistoryEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onResultChange={setHistoryResult} onSave={() => void saveHistoryEdit()} />}
     {detailPlayer && <Suspense fallback={<TabLoader label="Cargando ficha…" />}><PlayerDetail player={players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer} history={playerMatchHistory} loading={playerHistoryLoading} error={playerHistoryError} saving={saving} onReset={canManageRatings ? () => void resetLearning(detailPlayer) : undefined} onClose={closePlayerDetail} /></Suspense>}
     {ratingInfoOpen && <RatingInfo onClose={() => setRatingInfoOpen(false)} />}

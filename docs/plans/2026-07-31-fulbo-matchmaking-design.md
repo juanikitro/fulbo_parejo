@@ -50,6 +50,20 @@ Aplicación pública mobile-first para que cada cuenta organice un plantel priva
 - En mobile, compartir el armado confirmado mediante la hoja nativa con texto `Equipo 1 vs Equipo 2` e imagen de la cancha; descarga/copiar como fallback.
 - No habrá importación JSON en la primera versión.
 
+## Convocatoria con invitados temporales
+
+Desde **Nuevo partido**, se puede agregar un invitado por nombre, incluirlo o excluirlo y quitarlo. Su referencia opaca vive en memoria, no en el plantel ni en almacenamiento del navegador. Cambiar la convocatoria invalida el armado y el resultado pendiente; cambiar de sesión o plantel descarta el borrador.
+
+| Límite | Comportamiento |
+| --- | --- |
+| Armado | El planificador recibe convocados del plantel e invitados por separado. Devuelve referencias; el adaptador rechaza IDs ajenos, repetidos o perdidos y verifica que los dos equipos tengan el mismo tamaño. |
+| Pizarra y exportación | El armado mixto identifica a los invitados y a la persona sin asignar, sin proyectar medias ni movimientos. El PNG recupera la marca, el nombre del plantel y los movimientos históricos para armados solo de plantel. El texto de respaldo de esos armados conserva su formato. |
+| Resultado oficial | Un armado con invitados no se registra, aunque el invitado haya quedado sin asignar. El guard también se aplica antes de llamar al repositorio: no se filtran invitados para simular un partido oficial ni se genera historial, Elo o química con ellos. |
+
+El carril de interfaz deja `App.planGuestMatch` como seam de integración con el planificador de T2. Recibe convocados, invitados y química actual; devuelve `{ teamOne: { name, ids }, teamTwo: { name, ids }, unassignedId? }`. Sin un callback conectado se informa que falta el armado, en vez de invocar el matcher oficial con jugadores ficticios.
+
+Verificación local: `npm test -- src/domain/matchGuests.test.ts src/domain/callup.test.ts src/lib/matchShare.test.ts` incluye el render estático del editor y comprueba la proyección, la conservación de referencias, el guard y el formato compartido. El flujo integrado en Orca (desktop, mobile, teclado, PNG y hoja nativa) queda para T5 con el matcher y los permisos ya conectados.
+
 ## Estados y validación
 
 - Estados: plantel vacío, pocos convocados, posición ausente, falta de dos arqueros, carga, error de guardado, resultado incompleto y partido corregido.
