@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chemistryFromHistory } from './chemistry'
 import { createMatchProposal, createParticipantProposal, findComparableSwap, type MatchParticipant } from './matchmaking'
+import type { TeamAssignments } from './teamAssignments'
 import type { Player } from './types'
 
 const makePlayer = (id: string, rating: number, position?: Player['preferredPosition']): Player => ({
@@ -44,6 +45,39 @@ describe('createMatchProposal', () => {
     expect([teamOne.players.length, teamTwo.players.length, unassigned]).toEqual([3, 3, undefined])
     expect([...teamOne.players, ...teamTwo.players].map(({ id }) => id).sort()).toEqual(['a', 'b', 'c', 'g1', 'g2', 'g3'])
   })
+  it('keeps fixed players in equal teams and benches only an unfixed player in an odd call-up', () => {
+    const players = [
+      makePlayer('gk-1', 9, 'PO'), makePlayer('gk-2', 8, 'PO'), makePlayer('gk-3', 7, 'PO'),
+      makePlayer('a', 9), makePlayer('b', 7), makePlayer('c', 6), makePlayer('d', 8),
+    ]
+    const locks: TeamAssignments = new Map([['gk-1', 'teamTwo'], ['a', 'teamTwo'], ['gk-3', 'teamOne']])
+    const { teamOne, teamTwo, unassigned } = createMatchProposal(players, undefined, undefined, locks)
+    const one = teamOne.players.map(({ id }) => id)
+    const two = teamTwo.players.map(({ id }) => id)
+    expect(one).toHaveLength(3)
+    expect(two).toHaveLength(3)
+    expect(one).toContain('gk-3')
+    expect(two).toEqual(expect.arrayContaining(['gk-1', 'a']))
+    expect(unassigned && locks.has(unassigned.id)).toBe(false)
+    expect([...one, ...two, unassigned?.id].sort()).toEqual(players.map(({ id }) => id).sort())
+  })
+
+  it('rejects over-capacity locks instead of assigning a fixed player elsewhere or benching them', () => {
+    const players = ['a', 'b', 'c', 'd', 'e'].map((id) => makePlayer(id, 7))
+    const locks = new Map([['a', 'teamOne'], ['b', 'teamOne'], ['c', 'teamOne']] as const)
+    expect(() => createMatchProposal(players, undefined, undefined, locks)).toThrow(expect.objectContaining({ code: 'team-capacity' }))
+  })
+
+  it('rejects a stale lock instead of silently ignoring it', () => {
+    const players = [makePlayer('a', 7), makePlayer('b', 7), { ...makePlayer('c', 7), archived: true }]
+    expect(() => createMatchProposal(players, undefined, undefined, new Map([['c', 'teamTwo']]))).toThrow(expect.objectContaining({ code: 'player-unavailable' }))
+  })
+
+  it('keeps the explicit empty-lock path identical to ordinary proposals', () => {
+    const players = ['a', 'b', 'c', 'd', 'e'].map((id, index) => makePlayer(id, 5 + index))
+    expect(createMatchProposal(players, undefined, undefined, new Map())).toEqual(createMatchProposal(players))
+  })
+
   it('creates equal teams and separates two goalkeepers', () => {
     const proposal = createMatchProposal([
       makePlayer('gk-1', 7, 'PO'), makePlayer('gk-2', 6, 'PO'),
@@ -71,6 +105,14 @@ describe('createMatchProposal', () => {
       makePlayer('forward-7.2', 7.2, 'DC'),
     ])
     expect(candidate?.id).toBe('forward-7.2')
+  })
+
+  it('chooses the next comparable player if the closest opponent is fixed', () => {
+    const player = makePlayer('a', 7, 'DC')
+    const closest = makePlayer('b', 7, 'DC')
+    const free = makePlayer('c', 7.5, 'DC')
+    expect(findComparableSwap(player, [closest, free], new Map([['b', 'teamTwo']]))?.id).toBe('c')
+    expect(findComparableSwap(player, [closest, free], new Map([['a', 'teamOne']]))).toBeUndefined()
   })
 
   it('does not force a swap when the closest compatible player is too far in rating', () => {

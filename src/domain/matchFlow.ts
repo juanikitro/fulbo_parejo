@@ -1,12 +1,14 @@
 import type { PairChemistry } from './chemistry'
 import type { GuestMatchPlanner, GuestMatchProposal, MatchDisplayPlayer } from './matchGuests'
 import { createParticipantProposal } from './matchmaking'
+import { noTeamAssignments, type TeamAssignments } from './teamAssignments'
 import { operationalRating, type MatchProposal, type Player } from './types'
 
 export function planGuestMatch(
   roster: Parameters<GuestMatchPlanner>[0],
   guests: Parameters<GuestMatchPlanner>[1],
   chemistry: PairChemistry,
+  assignments: TeamAssignments = noTeamAssignments,
 ): ReturnType<GuestMatchPlanner> {
   const activeRoster = roster.filter((player) => !player.archived)
   const neutralWeight = activeRoster.length
@@ -15,7 +17,7 @@ export function planGuestMatch(
   const { teamOne, teamTwo, unassigned } = createParticipantProposal([
     ...activeRoster.map((player) => ({ kind: 'roster' as const, player })),
     ...guests.map(({ id }) => ({ kind: 'guest' as const, id, neutralWeight })),
-  ], chemistry)
+  ], chemistry, assignments)
 
   return {
     teamOne: { name: 'Equipo Claro', ids: teamOne.map(({ id }) => id) },

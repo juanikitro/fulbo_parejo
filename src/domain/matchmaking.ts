@@ -1,5 +1,6 @@
 import { isGoalkeeper, operationalRating, positionLine, positions, type MatchProposal, type Player, type Position, type PositionLine, type Team } from './types'
 import { pairChemistry, type PairChemistry } from './chemistry'
+import { noTeamAssignments, validateTeamAssignments, type TeamAssignments } from './teamAssignments'
 
 const GOALKEEPER_COMPENSATION = 0.4
 const LINE_POSITION_PENALTY = 0.16
@@ -66,7 +67,7 @@ const score = (one: Candidate[], two: Candidate[], targets: KeeperTargets, chemi
   return strengthGap + (usePositions ? positionPenalty(one, two) : 0) + goalkeeperPenalty - (teamChemistry(one, chemistry) + teamChemistry(two, chemistry)) * CHEMISTRY_WEIGHT
 }
 
-const splitEven = <T extends Candidate>(players: T[], chemistry: PairChemistry, usePositions: boolean) => {
+const splitEven = <T extends Candidate>(players: T[], chemistry: PairChemistry, usePositions: boolean, assignments: TeamAssignments) => {
   const targetSize = players.length / 2
   const remaining = [...players].sort((a, b) => b.rating - a.rating)
   const one: T[] = []
@@ -74,7 +75,19 @@ const splitEven = <T extends Candidate>(players: T[], chemistry: PairChemistry, 
   const goalkeepers = remaining.filter(coversGoalkeeper).sort((a, b) => Number(isPrimaryKeeper(b)) - Number(isPrimaryKeeper(a)))
   const targets = { covered: Math.min(2, goalkeepers.length), primary: Math.min(2, goalkeepers.filter(isPrimaryKeeper).length) }
 
-  if (goalkeepers.length >= 2) {
+  if (assignments.size) {
+    for (const player of players) {
+      const team = player.rosterId === undefined ? undefined : assignments.get(player.rosterId)
+      if (team) (team === 'teamOne' ? one : two).push(player)
+    }
+    // Seed a free keeper only where one fits and keep all extra keepers eligible.
+    for (const team of [one, two]) {
+      if (team.length >= targetSize || team.some((player) => coversGoalkeeper(player))) continue
+      const keeper = goalkeepers.find((player) => !one.includes(player) && !two.includes(player))
+      if (keeper) team.push(keeper)
+    }
+    for (const player of [...one, ...two]) remaining.splice(remaining.indexOf(player), 1)
+  } else if (goalkeepers.length >= 2) {
     one.push(goalkeepers[0])
     two.push(goalkeepers[1])
     remaining.splice(remaining.indexOf(goalkeepers[0]), 1)
@@ -98,7 +111,9 @@ const splitEven = <T extends Candidate>(players: T[], chemistry: PairChemistry, 
     let best = resultScore
     let swap: [number, number] | undefined
     for (let first = 0; first < one.length; first += 1) {
+      if (one[first].rosterId !== undefined && assignments.has(one[first].rosterId!)) continue
       for (let second = 0; second < two.length; second += 1) {
+        if (two[second].rosterId !== undefined && assignments.has(two[second].rosterId!)) continue
         const firstTeam = [...one]
         const secondTeam = [...two]
         ;[firstTeam[first], secondTeam[second]] = [secondTeam[second], firstTeam[first]]
@@ -120,29 +135,31 @@ const splitEven = <T extends Candidate>(players: T[], chemistry: PairChemistry, 
 
 const asTeam = (name: string, players: Player[]): Team => ({ name, players, operationalRating: total(players) })
 
-export function findComparableSwap(player: Player, opponents: Player[]) {
+export function findComparableSwap(player: Player, opponents: Player[], assignments: TeamAssignments = noTeamAssignments) {
+  if (assignments.has(player.id)) return undefined
+  const available = assignments.size ? opponents.filter((candidate) => !assignments.has(candidate.id)) : opponents
+  const samePosition = available.filter((candidate) => candidate.preferredPosition === player.preferredPosition)
   const distance = (candidate: Player) => Math.abs(operationalRating(candidate) - operationalRating(player))
-  const samePosition = opponents.filter((candidate) => candidate.preferredPosition === player.preferredPosition)
-  const sameGoalkeeperStatus = opponents.filter((candidate) => isGoalkeeper(candidate.preferredPosition) === isGoalkeeper(player.preferredPosition))
+  const sameGoalkeeperStatus = available.filter((candidate) => isGoalkeeper(candidate.preferredPosition) === isGoalkeeper(player.preferredPosition))
   const exactSecondary = sameGoalkeeperStatus.filter((candidate) => distance(candidate) <= 1.5 && (
     (player.preferredPosition && candidate.secondaryPosition === player.preferredPosition) ||
     (player.secondaryPosition && [candidate.preferredPosition, candidate.secondaryPosition].includes(player.secondaryPosition))))
   const sameLine = player.preferredPosition && !isGoalkeeper(player.preferredPosition)
-    ? opponents.filter((candidate) => candidate.preferredPosition && positionLine[candidate.preferredPosition] === positionLine[player.preferredPosition!])
+    ? available.filter((candidate) => candidate.preferredPosition && positionLine[candidate.preferredPosition] === positionLine[player.preferredPosition!])
     : []
   const compatible = [samePosition, exactSecondary, sameLine, sameGoalkeeperStatus].find((matches) => matches.length) ?? []
   const candidate = [...compatible].sort((one, two) => distance(one) - distance(two))[0]
   return candidate && distance(candidate) <= 1.5 ? candidate : undefined
 }
 
-function chooseTeams<T extends Candidate>(active: T[], chemistry: PairChemistry, usePositions = true) {
+function chooseTeams<T extends Candidate>(active: T[], chemistry: PairChemistry, usePositions = true, assignments: TeamAssignments = noTeamAssignments) {
   if (active.length < 2) throw new Error('Se necesitan al menos dos convocados para armar equipos.')
 
-  const candidates = active.length % 2 === 0 ? [{ selected: active, unassigned: undefined }] : active.map((unassigned) => ({ selected: active.filter((player) => player !== unassigned), unassigned }))
+  const candidates = active.length % 2 === 0 ? [{ selected: active, unassigned: undefined }] : active.filter((player) => !player.rosterId || !assignments.has(player.rosterId)).map((unassigned) => ({ selected: active.filter((player) => player !== unassigned), unassigned }))
   let best: { one: T[]; two: T[]; unassigned?: T; score: number } | undefined
 
   for (const candidate of candidates) {
-    const split = splitEven(candidate.selected, chemistry, usePositions)
+    const split = splitEven(candidate.selected, chemistry, usePositions, assignments)
     if (!best || split.score < best.score) best = { ...split, unassigned: candidate.unassigned }
   }
 
@@ -158,9 +175,10 @@ const arrangementKey = (one: readonly Player[], two: readonly Player[], unassign
 export const matchArrangementKey = ({ teamOne, teamTwo, unassigned }: MatchProposal) =>
   arrangementKey(teamOne.players, teamTwo.players, unassigned)
 
-export function createMatchProposal(players: Player[], chemistry: PairChemistry = new Map(), sufficientChemistry?: PairChemistry): MatchProposal {
+export function createMatchProposal(players: Player[], chemistry: PairChemistry = new Map(), sufficientChemistry?: PairChemistry, assignments: TeamAssignments = noTeamAssignments): MatchProposal {
   const active = players.filter((player) => !player.archived).map(rosterCandidate)
-  const best = chooseTeams(active, chemistry)
+  if (assignments.size) validateTeamAssignments(active.map(({ value }) => value), assignments)
+  const best = chooseTeams(active, chemistry, true, assignments)
   const choiceKey = ({ one, two, unassigned }: typeof best) =>
     arrangementKey(one.map(({ value }) => value), two.map(({ value }) => value), unassigned?.value)
   const optimizationEvidence = sufficientChemistry === undefined ? undefined : (() => {
@@ -169,10 +187,10 @@ export function createMatchProposal(players: Player[], chemistry: PairChemistry 
       arrangementKey: key,
       positionChangedArrangement: active.some(({ preferredPosition, secondaryPosition }) =>
         [preferredPosition, secondaryPosition].some((p) => p && !isGoalkeeper(p))) &&
-        choiceKey(chooseTeams(active, chemistry, false)) !== key,
+        choiceKey(chooseTeams(active, chemistry, false, assignments)) !== key,
       chemistryChangedArrangement: sufficientChemistry.size > 0 &&
-        choiceKey(chooseTeams(active, new Map())) !== key &&
-        choiceKey(chooseTeams(active, sufficientChemistry)) === key,
+        choiceKey(chooseTeams(active, new Map(), true, assignments)) !== key &&
+        choiceKey(chooseTeams(active, sufficientChemistry, true, assignments)) === key,
     }
   })()
   const teamOne = asTeam('Equipo Claro', best.one.map(({ value }) => value))
@@ -194,7 +212,7 @@ export type MatchParticipant =
 
 export type ParticipantIdentity = { id: string } & ({ kind: 'roster' } | { kind: 'guest' })
 
-export function createParticipantProposal(participants: readonly MatchParticipant[], chemistry: PairChemistry = new Map()) {
+export function createParticipantProposal(participants: readonly MatchParticipant[], chemistry: PairChemistry = new Map(), assignments: TeamAssignments = noTeamAssignments) {
   const active = participants.flatMap((participant): (Candidate & { identity: ParticipantIdentity })[] => {
     if (participant.kind === 'roster') {
       const { player } = participant
@@ -204,7 +222,8 @@ export function createParticipantProposal(participants: readonly MatchParticipan
     const weight = participant.neutralWeight ?? DEFAULT_GUEST_WEIGHT
     return [{ rating: Number.isFinite(weight) ? weight : DEFAULT_GUEST_WEIGHT, identity: { kind: 'guest', id: participant.id } }]
   })
-  const best = chooseTeams(active, chemistry)
+  if (assignments.size) validateTeamAssignments(active.filter(({ rosterId }) => rosterId !== undefined).map(({ identity }) => identity), assignments, active.length)
+  const best = chooseTeams(active, chemistry, true, assignments)
   return {
     teamOne: best.one.map(({ identity }) => identity),
     teamTwo: best.two.map(({ identity }) => identity),

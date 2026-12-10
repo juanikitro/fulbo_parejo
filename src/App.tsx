@@ -7,6 +7,8 @@ import { createMatchProposal, findComparableSwap } from './domain/matchmaking'
 import { planGuestMatch as defaultGuestMatchPlanner, projectDraftShare } from './domain/matchFlow'
 import { addMatchGuest, canRecordMatchProposal, createGuestMatchProposal, type GuestMatchPlanner, type GuestMatchProposal, type MatchGuest } from './domain/matchGuests'
 import { describeMatchProposal } from './domain/matchmakingExplanation'
+import { noTeamAssignments, swapDraftPlayers, TeamAssignmentError, type DraftTeam, type TeamAssignments } from './domain/teamAssignments'
+import { TeamAssignmentControls } from './views/TeamAssignmentControls'
 import { isGoalkeeper, operationalRating, positions, type MatchProposal, type Player, type Position, type Team } from './domain/types'
 import type { ProposalPlayer } from './domain/matchProposalContract'
 import { playerColors, playerIcons, positionLabel } from './data/catalog'
@@ -304,7 +306,7 @@ function TeamSwapDialog({ teams, manual, selection, onClose, onSelect }: {
   </dialog>
 }
 
-type AppGuestMatchPlanner = (...args: [...Parameters<GuestMatchPlanner>, PairChemistry]) => ReturnType<GuestMatchPlanner>
+type AppGuestMatchPlanner = (...args: [...Parameters<GuestMatchPlanner>, PairChemistry, TeamAssignments?]) => ReturnType<GuestMatchPlanner>
 
 export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { planGuestMatch?: AppGuestMatchPlanner }) {
   const configured = Boolean(supabase)
@@ -404,6 +406,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const [latestOffsets, setLatestOffsets] = useState(new Map<string, number>())
   const [chemistryPairs, setChemistryPairs] = useState<ChemistryPair[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [fixedAssignments, setFixedAssignments] = useState<TeamAssignments>(noTeamAssignments)
+  const [assignmentError, setAssignmentError] = useState<string | null>(null)
   const [guests, setGuests] = useState<MatchGuest[]>([])
   const [guestProposal, setGuestProposal] = useState<GuestMatchProposal | null>(null)
   const [teamSwapOpen, setTeamSwapOpen] = useState(false)
@@ -450,6 +454,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     setSelected(new Set()); setGuests([]); setRosterRole(null); setProposalCatalog([])
     setPlayers([]); setLatestOffsets(new Map()); setChemistryPairs([]); setHistory([]); setHistoryHasMore(false)
     setHistoryLoadingMore(false); setEditorOpen(false); setEditingPlayer(null); setDraft(blankDraft)
+    setFixedAssignments(noTeamAssignments); setAssignmentError(null)
     setRosterLoading(true); setAccessOpen(false); setAccessEntries([]); setAccessLoadError(null); setAccessActionError(null)
     setEditingHistory(null); setRatingInfoOpen(false); setTab('match'); setSaving(false)
   }, [closePlayerDetail, discardProposal])
@@ -550,12 +555,26 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
 
   const active = players.filter((player) => !player.archived)
   const selectedPlayers = players.filter((player) => selected.has(player.id) && !player.archived)
+  const assignments = fixedAssignments
   const selectedGuests = guests.filter((guest) => selected.has(guest.id))
   const match = guestProposal ?? proposal
   const officialProposal = canManageRatings && canRecordMatchProposal(match) ? match : null
   const rosterName = rosters.find(({ id }) => id === rosterId)?.name
   const mean = (team: Team) => team.operationalRating / team.players.length
+  const updateAssignment = (playerId: string, team: DraftTeam | undefined) => {
+    if (!canManageRatings || !selectedPlayers.some(({ id }) => id === playerId)) return
+    setFixedAssignments((current) => {
+      const next = new Map(current)
+      if (team) next.set(playerId, team)
+      else next.delete(playerId)
+      return next
+    })
+    setAssignmentError(null)
+    setManualSelection(null)
+  }
   const toggleCallup = (id: string) => {
+    if (assignments.has(id)) { setMessage('Quitá la asignación antes de sacar al jugador de la convocatoria.'); return }
+    setAssignmentError(null)
     setSelected((current) => {
       const next = new Set(current)
       if (!next.delete(id)) next.add(id)
@@ -581,17 +600,23 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     if (userId) void saveActiveRosterId(userId, nextRosterId).catch(() => setMessage('No pudimos recordar este plantel para tu próximo ingreso.'))
   }
   const makeTeams = () => {
-    discardProposal()
+    if (!canManageRatings) return
     const chemistry = chemistryScores(chemistryPairs)
     try {
       if (selectedGuests.length) {
-        if (!canManageRatings) return
-        setGuestProposal(createGuestMatchProposal(selectedPlayers, selectedGuests, (roster, guests) => planGuestMatch(roster, guests, chemistry)))
+        const next = createGuestMatchProposal(selectedPlayers, selectedGuests, (roster, guests) => planGuestMatch(roster, guests, chemistry, assignments))
+        discardProposal()
+        setGuestProposal(next)
       } else {
-        const next = createMatchProposal(selectedPlayers, chemistry, chemistryScores(chemistryPairs, { sufficientEvidenceOnly: true }))
+        const next = createMatchProposal(selectedPlayers, chemistry, chemistryScores(chemistryPairs, { sufficientEvidenceOnly: true }), assignments)
+        discardProposal()
         setProposal(next); setBalancedProposal(next)
       }
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo armar el partido.') }
+      setAssignmentError(null)
+    } catch (error) {
+      if (error instanceof TeamAssignmentError) setAssignmentError(error.message)
+      else setMessage(error instanceof Error ? error.message : 'No se pudo armar el partido.')
+    }
   }
   const shareProposal = () => {
     if (!match) return
@@ -604,13 +629,11 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   }
   const swapDirectly = (oneId: string, twoId: string) => {
     if (!proposal) return
-    const teamOnePlayers = proposal.teamOne.players.map((player) => player.id === oneId ? proposal.teamTwo.players.find((entry) => entry.id === twoId)! : player)
-    const teamTwoPlayers = proposal.teamTwo.players.map((player) => player.id === twoId ? proposal.teamOne.players.find((entry) => entry.id === oneId)! : player)
-    const teamOne = { ...proposal.teamOne, players: teamOnePlayers, operationalRating: teamOnePlayers.reduce((sum, entry) => sum + operationalRating(entry), 0) }
-    const teamTwo = { ...proposal.teamTwo, players: teamTwoPlayers, operationalRating: teamTwoPlayers.reduce((sum, entry) => sum + operationalRating(entry), 0) }
-    setProposal({ ...proposal, teamOne, teamTwo, balanceGap: Math.abs(teamOne.operationalRating - teamTwo.operationalRating) })
+    const next = swapDraftPlayers(proposal, oneId, twoId, assignments)
+    if (next) setProposal(next)
   }
   const selectManualPlayer = (playerId: string, team: 'teamOne' | 'teamTwo') => {
+    if (assignments.has(playerId) || (manualSelection && assignments.has(manualSelection.playerId))) return
     if (!manualSelection) { setManualSelection({ playerId, team }); setMessage('Modo custom: elegí un jugador del otro equipo para intercambiar.'); return }
     if (manualSelection.team === team) { setManualSelection({ playerId, team }); setMessage('Elegí ahora un jugador del otro equipo.'); return }
     const oneId = team === 'teamOne' ? playerId : manualSelection.playerId
@@ -628,22 +651,17 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     setManualSelection(null)
   }
   const swapComparable = (playerId: string, source: 'teamOne' | 'teamTwo') => {
-    if (guestProposal || !canManageRatings) { selectManualPlayer(playerId, source); return }
+    if (!canManageRatings || assignments.has(playerId)) return
+    if (guestProposal) { selectManualPlayer(playerId, source); return }
     if (!proposal) return
     if (customMode) { selectManualPlayer(playerId, source); return }
     const origin = source === 'teamOne' ? proposal.teamOne : proposal.teamTwo
     const destination = source === 'teamOne' ? proposal.teamTwo : proposal.teamOne
     const player = origin.players.find((entry) => entry.id === playerId)
     if (!player) return
-    const counterpart = findComparableSwap(player, destination.players)
+    const counterpart = findComparableSwap(player, destination.players, assignments)
     if (!counterpart) { setMessage(`No hay un cambio compatible para ${player.name}.`); return }
-    const nextOrigin = origin.players.map((entry) => entry.id === player.id ? counterpart : entry)
-    const nextDestination = destination.players.map((entry) => entry.id === counterpart.id ? player : entry)
-    const teamOnePlayers = source === 'teamOne' ? nextOrigin : nextDestination
-    const teamTwoPlayers = source === 'teamOne' ? nextDestination : nextOrigin
-    const teamOne = { ...proposal.teamOne, players: teamOnePlayers, operationalRating: teamOnePlayers.reduce((sum, entry) => sum + operationalRating(entry), 0) }
-    const teamTwo = { ...proposal.teamTwo, players: teamTwoPlayers, operationalRating: teamTwoPlayers.reduce((sum, entry) => sum + operationalRating(entry), 0) }
-    setProposal({ ...proposal, teamOne, teamTwo, balanceGap: Math.abs(teamOne.operationalRating - teamTwo.operationalRating) })
+    swapDirectly(source === 'teamOne' ? player.id : counterpart.id, source === 'teamTwo' ? player.id : counterpart.id)
     setMessage(`🔄 ${player.name} cambió por ${counterpart.name}.`)
   }
   const openPlayerEditor = (player?: Player) => {
@@ -739,6 +757,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       if (generation !== rosterGeneration.current) return
       setPlayers((current) => current.map((entry) => entry.id === player.id ? { ...entry, archived: true } : entry))
       setSelected((current) => { const next = new Set(current); next.delete(player.id); return next })
+      setFixedAssignments((current) => { const next = new Map(current); next.delete(player.id); return next })
+      setAssignmentError(null)
       discardProposal()
     } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo archivar el jugador.') }
   }
@@ -873,6 +893,14 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
             }}>{customMode ? '✦' : '🛠️'}</button>}
           </div>
         </div>
+        {selectedPlayers.length > 0 && <TeamAssignmentControls
+          players={selectedPlayers}
+          assignments={assignments}
+          proposal={match}
+          onAssignmentChange={updateAssignment}
+          onClear={() => { setFixedAssignments(noTeamAssignments); setAssignmentError(null); setManualSelection(null) }}
+        />}
+        {assignmentError && <p className="detail-error" role="alert">{assignmentError}</p>}
         <div className="callup-groups">{groupCallupPlayers(active).map((group) => <section className="callup-group" key={group.label}>
           <p className="callup-group-label">{group.label}</p>
           <div className="callup-group-chips">{group.players.map((player) => <button type="button" className={selected.has(player.id) ? 'player-chip selected' : 'player-chip'}
