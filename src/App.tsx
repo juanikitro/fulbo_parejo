@@ -2,6 +2,7 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } fr
 import { chemistryPairsFromHistory, chemistryScores, type ChemistryPair, type PairChemistry } from './domain/chemistry'
 import { groupCallupPlayers } from './domain/callup'
 import { performanceLevels, type PerformanceRating, type RecordedResult } from './domain/elo'
+import { buildSubstitutionDraft, type SubstitutionSlot } from './domain/historySubstitutions'
 import { parseInitialRating, requestedBaseRating } from './domain/initialRating'
 import { createMatchProposal, findComparableSwap } from './domain/matchmaking'
 import { planGuestMatch as defaultGuestMatchPlanner, projectDraftShare } from './domain/matchFlow'
@@ -9,6 +10,7 @@ import { addMatchGuest, canRecordMatchProposal, createGuestMatchProposal, type G
 import { describeMatchProposal } from './domain/matchmakingExplanation'
 import { noTeamAssignments, swapDraftPlayers, TeamAssignmentError, type DraftTeam, type TeamAssignments } from './domain/teamAssignments'
 import { TeamAssignmentControls } from './views/TeamAssignmentControls'
+import HistorySubstitutions from './views/HistorySubstitutions'
 import { isGoalkeeper, operationalRating, type MatchProposal, type Player, type Position, type Team } from './domain/types'
 import type { ProposalPlayer } from './domain/matchProposalContract'
 import { playerColors, playerIcons } from './data/catalog'
@@ -136,7 +138,7 @@ function MatchmakingExplanationControl({ proposal, manuallyAdjusted }: { proposa
   </>
 }
 
-function ResultEditor({ result, goalDifference, saving, participants, performanceRatings, goalDrafts, existingGoals, onClose, onGoalDifferenceChange, onPerformanceChange, onPlayerGoalsChange, onSave, onResultChange }: {
+function ResultEditor({ result, goalDifference, saving, participants, performanceRatings, goalDrafts, existingGoals, substitutions, onClose, onGoalDifferenceChange, onPerformanceChange, onPlayerGoalsChange, onSave, onResultChange }: {
   result: RecordedResult
   goalDifference: string
   saving: boolean
@@ -144,6 +146,7 @@ function ResultEditor({ result, goalDifference, saving, participants, performanc
   performanceRatings: ReadonlyMap<string, PerformanceRating>
   goalDrafts: ReadonlyMap<string, string>
   existingGoals?: ReadonlyMap<string, number | null | undefined>
+  substitutions?: React.ReactNode
   onClose: () => void
   onGoalDifferenceChange: (value: string) => void
   onPerformanceChange: (playerId: string, rating: PerformanceRating) => void
@@ -157,6 +160,7 @@ function ResultEditor({ result, goalDifference, saving, participants, performanc
       <div className="form-heading"><div><p className="eyebrow">3 · RESULTADO</p><h2 id="result-editor-title">Registrar partido</h2></div><button type="button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       {onResultChange ? <div className="modal-result-actions"><button type="button" className={result === 'teamOne' ? 'selected orange-result' : 'orange-result'} onClick={() => onResultChange('teamOne')}>Ganó Claro</button><button type="button" className={result === 'draw' ? 'selected draw-result' : 'draw-result'} onClick={() => onResultChange('draw')}>Empate</button><button type="button" className={result === 'teamTwo' ? 'selected blue-result' : 'blue-result'} onClick={() => onResultChange('teamTwo')}>Ganó Oscuro</button></div> : <p className="result-choice">{resultLabel}</p>}
       <label className="field-label" htmlFor="goal-difference">🥅 Diferencia de goles <small>opcional</small><input id="goal-difference" type="number" min="0" step="1" placeholder="Ej. 2" value={goalDifference} onChange={(event) => onGoalDifferenceChange(event.target.value)} /></label>
+      {substitutions}
       <fieldset className="performance-field"><legend>⭐ ¿Cómo jugó cada uno?</legend><p>Normal está seleccionado por defecto.</p><div className="performance-list">{participants.map((player) => { const rating = performanceRatings.get(player.id) ?? 0; return <div className="performance-player" key={player.id}><span style={{ backgroundColor: player.color }}>{player.icon}</span><div className="performance-name"><strong>{player.name}</strong><small>{performanceLevels.find((level) => level.value === rating)!.label}</small></div><div className="performance-options" role="group" aria-label={`Cómo jugó ${player.name}`}>{performanceLevels.map(({ value, label }) => <button type="button" aria-label={`${player.name}: ${label}`} aria-pressed={rating === value} className={`performance-option performance-${value + 2}${rating === value ? ' selected' : ''}`} key={value} title={label} onClick={() => onPerformanceChange(player.id, value)}>{performanceSymbols[value]}</button>)}</div><label className="player-goals-field">Goles <small>opcional</small><input type="number" min="0" step="1" max="2147483647" aria-label={`Goles de ${player.name}`} value={goalDrafts.get(player.id) ?? existingGoals?.get(player.id) ?? ''} onChange={(event) => onPlayerGoalsChange(player.id, event.target.value)} /></label></div>})}</div></fieldset>
       <div className="modal-actions"><button type="button" className="cancel-button" onClick={onClose}>Cancelar</button><button className="save-player" disabled={saving} onClick={onSave}>Guardar resultado ✓</button></div>
     </section>
@@ -465,6 +469,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null)
   const [pendingResult, setPendingResult] = useState<RecordedResult | null>(null)
   const [editingHistory, setEditingHistory] = useState<HistoryEntry | null>(null)
+  const [historySubstitutionDrafts, setHistorySubstitutionDrafts] = useState<ReadonlyMap<string, string>>(new Map())
   const [historyResult, setHistoryResult] = useState<RecordedResult>('draw')
   const [goalDifference, setGoalDifference] = useState('')
   const [performanceRatings, setPerformanceRatings] = useState<Map<string, PerformanceRating>>(new Map())
@@ -498,7 +503,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     setHistoryLoadingMore(false); setEditorOpen(false); setEditingPlayer(null); setDraft(blankDraft)
     setFixedAssignments(noTeamAssignments); setAssignmentError(null)
     setRosterSwitchTarget(null); setRosterLoading(true); setAccessOpen(false); setAccessEntries([]); setAccessLoadError(null); setAccessActionError(null)
-    setEditingHistory(null); setRatingInfoOpen(false); setTab('match'); setSaving(false)
+    setEditingHistory(null); setHistorySubstitutionDrafts(new Map()); setRatingInfoOpen(false); setTab('match'); setSaving(false)
   }, [closePlayerDetail, discardProposal])
 
   useEffect(() => {
@@ -796,14 +801,21 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const closeResultEditor = () => { setPendingResult(null); setGoalDifference(''); setPerformanceRatings(new Map()); setGoalDrafts(new Map()) }
   const openHistoryEditor = (entry: HistoryEntry) => {
     setEditingHistory(entry)
+    setHistorySubstitutionDrafts(new Map())
     setHistoryResult(entry.outcome === 'team_one' ? 'teamOne' : entry.outcome === 'team_two' ? 'teamTwo' : 'draw')
     setGoalDifference(entry.goalDifference === null ? '' : String(entry.goalDifference))
     setPerformanceRatings(new Map(entry.playerOffsets.map(({ playerId, performanceRating }) => [playerId, performanceRating] as const)))
     setGoalDrafts(new Map())
   }
-  const closeHistoryEditor = () => { setEditingHistory(null); setGoalDifference(''); setPerformanceRatings(new Map()); setGoalDrafts(new Map()) }
+  const closeHistoryEditor = () => { setEditingHistory(null); setHistorySubstitutionDrafts(new Map()); setGoalDifference(''); setPerformanceRatings(new Map()); setGoalDrafts(new Map()) }
   const setPlayerPerformance = (playerId: string, rating: PerformanceRating) => setPerformanceRatings((current) => new Map(current).set(playerId, rating))
   const setPlayerGoals = (playerId: string, value: string) => setGoalDrafts((current) => new Map(current).set(playerId, value))
+  const setHistorySubstitution = (outgoingPlayerId: string, incomingPlayerId: string) => {
+    setHistorySubstitutionDrafts((current) => new Map(current).set(outgoingPlayerId, incomingPlayerId))
+    setPerformanceRatings((current) => current.has(incomingPlayerId) ? current : new Map(current).set(incomingPlayerId, 0))
+    const originalPlayer = editingHistory?.playerOffsets.some(({ playerId }) => playerId === incomingPlayerId)
+    if (!originalPlayer) setGoalDrafts((current) => current.has(incomingPlayerId) ? current : new Map(current).set(incomingPlayerId, ""))
+  }
   const loadMoreHistory = async () => {
     if (!canManageRatings || !rosterId || historyLoadingMore || !historyHasMore) return
     const generation = rosterGeneration.current
@@ -908,7 +920,9 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     try {
       const margin = goalDifference === '' ? undefined : Number(goalDifference)
       if (margin !== undefined && (!Number.isInteger(margin) || margin < 0)) throw new Error('La diferencia de goles debe ser un entero positivo.')
-      await manageMatchHistory(editingHistory.id, 'edit', historyResult === 'teamOne' ? 'team_one' : historyResult === 'teamTwo' ? 'team_two' : 'draw', margin, performanceRatings, parseGoalDrafts(goalDrafts))
+      const substitutions = buildSubstitutionDraft(historySubstitutionSlots, historySubstitutionDrafts)
+      const ratings = new Map(historySubstitutionSlots.map(({ playerId }) => [historySubstitutionDrafts.get(playerId) ?? playerId, performanceRatings.get(historySubstitutionDrafts.get(playerId) ?? playerId) ?? 0] as const))
+      await manageMatchHistory(editingHistory.id, 'edit', historyResult === 'teamOne' ? 'team_one' : historyResult === 'teamTwo' ? 'team_two' : 'draw', margin, ratings, parseGoalDrafts(goalDrafts), substitutions)
       if (await refreshMatchData(rosterId, generation)) { closeHistoryEditor(); setMessage('Partido editado y medias recalculadas.') }
     } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo editar el partido.') }
     finally { if (generation === rosterGeneration.current) setSaving(false) }
@@ -985,7 +999,11 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       } finally { setActionUserId(null) }
     })
   }
-  const historyParticipants = editingHistory?.playerOffsets.map((participant) => players.find((player) => player.id === participant.playerId) ?? { id: participant.playerId, name: participant.playerName, icon: '⚽', color: '#879381' }) ?? []
+  const historySubstitutionSlots: SubstitutionSlot[] = editingHistory?.playerOffsets.flatMap((participant) => participant.team && participant.ordinal !== undefined ? [{ playerId: participant.playerId, team: participant.team, ordinal: participant.ordinal, originalPlayerId: participant.originalPlayerId ?? participant.playerId }] : []) ?? []
+  const historyParticipants = editingHistory?.playerOffsets.map((participant) => {
+    const playerId = historySubstitutionDrafts.get(participant.playerId) ?? participant.playerId
+    return players.find((player) => player.id === playerId) ?? { id: playerId, name: players.find(({ id }) => id === playerId)?.name ?? participant.playerName, icon: '⚽', color: '#879381' }
+  }) ?? []
   const manager = canManageRatings
 
   return <main className="app-shell">
@@ -1082,7 +1100,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     {pendingResult && officialProposal && !selectedGuests.length && <ResultEditor result={pendingResult} goalDifference={goalDifference} saving={saving} participants={[...officialProposal.teamOne.players, ...officialProposal.teamTwo.players]} performanceRatings={performanceRatings} goalDrafts={goalDrafts} onPlayerGoalsChange={setPlayerGoals} onClose={closeResultEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onSave={() => void record(pendingResult)} />}
     {teamSwapOpen && match && <TeamSwapDialog teams={match} manual={customMode || !officialProposal} selection={manualSelection} assignments={assignments}
       onClose={() => { setTeamSwapOpen(false); setManualSelection(null) }} onSelect={swapComparable} />}
-    {editingHistory && <ResultEditor result={historyResult} goalDifference={goalDifference} saving={saving} participants={historyParticipants} performanceRatings={performanceRatings} goalDrafts={goalDrafts} existingGoals={new Map(editingHistory.playerOffsets.map(({ playerId, goals }) => [playerId, goals]))} onPlayerGoalsChange={setPlayerGoals} onClose={closeHistoryEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onResultChange={setHistoryResult} onSave={() => void saveHistoryEdit()} />}
+    {editingHistory && <ResultEditor substitutions={<HistorySubstitutions slots={historySubstitutionSlots} players={players.map(({ id, name, archived }) => ({ id, name, active: !archived }))} unassignedPlayerId={editingHistory.unassignedPlayerId ?? null} drafts={historySubstitutionDrafts} saving={saving} onChange={setHistorySubstitution} />} result={historyResult} goalDifference={goalDifference} saving={saving} participants={historyParticipants} performanceRatings={performanceRatings} goalDrafts={goalDrafts} existingGoals={new Map(editingHistory.playerOffsets.map(({ playerId, goals }) => [playerId, goals]))} onPlayerGoalsChange={setPlayerGoals} onClose={closeHistoryEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onResultChange={setHistoryResult} onSave={() => void saveHistoryEdit()} />}
     {canManageRatings && detailPlayer && <Suspense fallback={<TabLoader label="Cargando ficha…" />}><PlayerDetail player={players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer} history={playerMatchHistory} loading={playerHistoryLoading} error={playerHistoryError} saving={saving} onReset={() => void resetLearning(detailPlayer)} onClose={closePlayerDetail}
       chemistryPanel={<Suspense fallback={<TabLoader label="Cargando química…" />}><PlayerChemistryPanel playerId={detailPlayer.id} players={players} pairs={chemistryPairs} /></Suspense>} /></Suspense>}
     {ratingInfoOpen && <RatingInfo onClose={() => setRatingInfoOpen(false)} />}

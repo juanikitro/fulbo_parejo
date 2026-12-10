@@ -381,3 +381,13 @@ html[data-theme='dark'] :is(.admin-page :focus-visible, .admin-dashboard-link:fo
 .admin-directory-groups ul { padding-inline-start: 20px; }
 .admin-pager button:disabled { opacity: .6; cursor: default; }
 html[data-theme='dark'] .admin-directory-list li { border-color: #3c5142; }
+
+.history-substitutions { display: grid; gap: .7rem; margin: .5rem 0; padding: .8rem; border: 1px solid var(--line, #c8cec5); border-radius: 12px; }
+.history-substitutions > legend { padding: 0 .35rem; font-weight: 700; }
+.history-substitution-team { display: grid; gap: .45rem; }
+.history-substitution-team h3 { margin: .2rem 0; font-size: .9rem; }
+.history-substitution-player { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-height: 2.5rem; }
+.history-substitution-player > span { flex: 1; min-width: 8rem; }
+.history-substitution-trigger { min-height: 2.75rem; padding: .35rem .75rem; border: 1px solid currentColor; border-radius: 8px; background: transparent; color: inherit; font: inherit; }
+.history-substitution-select-label { display: grid; flex: 1 1 100%; gap: .25rem; font-size: .85rem; }
+.history-substitution-select-label select { width: 100%; min-height: 2.75rem; }

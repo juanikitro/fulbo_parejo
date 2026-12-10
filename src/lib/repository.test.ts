@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createPlayer, latestPlayerOffsets, loadPlayers, toChemistryHistory, toHistoryEntries, toHistoryPage, toPlayerMatchHistoryEntries, updatePlayer, type HistoryEntry } from './repository'
+import { createPlayer, latestPlayerOffsets, loadPlayers, manageMatchHistory, toChemistryHistory, toHistoryEntries, toHistoryPage, toPlayerMatchHistoryEntries, updatePlayer, type HistoryEntry } from './repository'
 
 const { from, rpc } = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn() }))
 vi.mock('./supabase', () => ({ supabase: { from, rpc } }))
@@ -119,5 +119,25 @@ describe('toPlayerMatchHistoryEntries', () => {
       { id: 'new', createdAt: '2026-07-31T13:00:00.000Z', result: 'win', goalDifference: 2, offset: 0.18, performanceRating: 1 },
       { id: 'old', createdAt: '2026-07-30T13:00:00.000Z', result: 'loss', goalDifference: 1, offset: -0.12, performanceRating: 2 },
     ])
+  })
+})
+describe('manageMatchHistory', () => {
+  it('keeps legacy edits on the existing RPC and uses the additive RPC only for replacements', async () => {
+    vi.clearAllMocks()
+    rpc.mockReturnValue({ error: null })
+    await manageMatchHistory('match-1', 'edit', 'draw', undefined, new Map([['a', 0]]))
+    expect(rpc).toHaveBeenNthCalledWith(1, 'manage_match_history_with_performance', {
+      p_match_id: 'match-1', p_outcome: 'draw', p_goal_difference: null,
+      p_performance_ratings: [{ player_id: 'a', performance_rating: 0 }],
+    })
+
+    await manageMatchHistory('match-1', 'edit', 'draw', undefined, new Map([['c', 0]]), new Map([['c', null]]), [
+      { outgoingPlayerId: 'a', incomingPlayerId: 'c', team: 1, ordinal: 0 },
+    ])
+    expect(rpc).toHaveBeenNthCalledWith(2, 'replace_match_history_players_with_performance', {
+      p_match_id: 'match-1', p_outcome: 'draw', p_goal_difference: null,
+      p_performance_ratings: [{ player_id: 'c', performance_rating: 0, goals: null }],
+      p_substitutions: [{ outgoing_player_id: 'a', incoming_player_id: 'c', team: 1, ordinal: 0 }],
+    })
   })
 })

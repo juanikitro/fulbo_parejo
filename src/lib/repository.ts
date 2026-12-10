@@ -1,6 +1,7 @@
 import type { ChemistryMatch } from '../domain/chemistry'
 import type { Player, Position, Team } from '../domain/types'
 import type { PerformanceRating, RecordedResult } from '../domain/elo'
+import type { HistoricalSubstitution } from '../domain/historySubstitutions'
 import type { ProposalPlayer } from '../domain/matchProposalContract'
 import type { RosterAccessEntry, RosterRole } from './rosterAccess'
 import { supabase } from './supabase'
@@ -23,7 +24,8 @@ export type HistoryEntry = {
   createdAt: string
   outcome: 'team_one' | 'team_two' | 'draw'
   goalDifference: number | null
-  playerOffsets: { playerId: string; playerName: string; offset: number; performanceRating: PerformanceRating; goals?: number | null }[]
+  unassignedPlayerId?: string | null
+  playerOffsets: { playerId: string; playerName: string; offset: number; performanceRating: PerformanceRating; goals?: number | null; team?: 1 | 2; ordinal?: number; originalPlayerId?: string }[]
 }
 export type PlayerMatchHistoryEntry = {
   id: string
@@ -37,8 +39,8 @@ export type PlayerMatchHistoryEntry = {
 export type RosterSummary = { id: string; name: string; ownerId: string }
 export type HistoryPage = { entries: HistoryEntry[]; hasMore: boolean }
 type HistoryResult = { outcome: HistoryEntry['outcome']; goal_difference: number | null }
-type HistoryParticipant = { rating_offset: number | string; performance_rating: PerformanceRating; goals?: number | null; players: { id: string; name: string } | { id: string; name: string }[] | null }
-type HistoryRow = { id: string; created_at: string; match_results: HistoryResult | HistoryResult[] | null; match_participants: HistoryParticipant[] | null }
+type HistoryParticipant = { player_id?: string; team?: 1 | 2; ordinal?: number; rating_offset: number | string; performance_rating: PerformanceRating; goals?: number | null; players: { id: string; name: string } | { id: string; name: string }[] | null }
+type HistoryRow = { id: string; created_at: string; unassigned_player_id?: string | null; match_results: HistoryResult | HistoryResult[] | null; match_participants: HistoryParticipant[] | null }
 type ChemistryHistoryRow = { match_results: { outcome: ChemistryMatch['outcome'] } | { outcome: ChemistryMatch['outcome'] }[] | null; match_participants: { player_id: string; team: 1 | 2 }[] | null }
 type PlayerHistoryRow = { match_id: string; team: 1 | 2; rating_offset: number | string; performance_rating: PerformanceRating; goals?: number | null; matches: { created_at: string; match_results: HistoryResult | HistoryResult[] | null } | { created_at: string; match_results: HistoryResult | HistoryResult[] | null }[] | null }
 
@@ -220,9 +222,14 @@ export const toHistoryEntries = (rows: HistoryRow[]): HistoryEntry[] => rows.fla
   const result = Array.isArray(match.match_results) ? match.match_results[0] : match.match_results
   const playerOffsets = (match.match_participants ?? []).flatMap((participant) => {
     const player = Array.isArray(participant.players) ? participant.players[0] : participant.players
-    return player ? [{ playerId: player.id, playerName: player.name, offset: Number(participant.rating_offset), performanceRating: participant.performance_rating ?? 0, ...optionalGoals(participant.goals) }] : []
+    if (!player) return []
+    return [{ playerId: player.id, playerName: player.name, offset: Number(participant.rating_offset), performanceRating: participant.performance_rating ?? 0,
+      ...(participant.team ? { team: participant.team } : {}), ...(participant.ordinal !== undefined ? { ordinal: participant.ordinal } : {}),
+      ...(participant.team && participant.ordinal !== undefined ? { originalPlayerId: player.id } : {}),
+      ...optionalGoals(participant.goals) }]
   })
-  return result ? [{ id: match.id, createdAt: match.created_at, outcome: result.outcome, goalDifference: result.goal_difference, playerOffsets }] : []
+  return result ? [{ id: match.id, createdAt: match.created_at, outcome: result.outcome, goalDifference: result.goal_difference,
+    ...(match.unassigned_player_id !== undefined ? { unassignedPlayerId: match.unassigned_player_id } : {}), playerOffsets }] : []
 })
 
 export const toHistoryPage = (rows: HistoryRow[], pageSize: number): HistoryPage => {
@@ -255,7 +262,7 @@ export const toPlayerMatchHistoryEntries = (rows: PlayerHistoryRow[]): PlayerMat
 }).sort((one, two) => two.createdAt.localeCompare(one.createdAt) || two.id.localeCompare(one.id))
 
 export async function loadHistory(rosterId: string, offset = 0, pageSize = 20): Promise<HistoryPage> {
-  const response = await client().from('matches').select('id,created_at,match_results(outcome,goal_difference),match_participants(rating_offset,performance_rating,goals,players(id,name))').eq('roster_id', rosterId).eq('status', 'completed').order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + pageSize)
+  const response = await client().from('matches').select('id,created_at,unassigned_player_id,match_results(outcome,goal_difference),match_participants(team,ordinal,player_id,rating_offset,performance_rating,goals,players(id,name))').eq('roster_id', rosterId).eq('status', 'completed').order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + pageSize)
   if (response.error) throw response.error
   return toHistoryPage(response.data as unknown as HistoryRow[], pageSize)
 }
@@ -282,13 +289,14 @@ const optionalGoals = (goals: number | null | undefined) => goals === undefined 
 const participantRatings = (performanceRatings: ReadonlyMap<string, PerformanceRating>, goals?: ReadonlyMap<string, number | null>) =>
   [...performanceRatings].map(([player_id, performance_rating]) => ({ player_id, performance_rating, ...optionalGoals(goals?.get(player_id)) }))
 
-export async function manageMatchHistory(matchId: string, action: 'edit' | 'delete', outcome?: HistoryEntry['outcome'], goalDifference?: number, performanceRatings?: ReadonlyMap<string, PerformanceRating>, goals?: ReadonlyMap<string, number | null>) {
+export async function manageMatchHistory(matchId: string, action: 'edit' | 'delete', outcome?: HistoryEntry['outcome'], goalDifference?: number, performanceRatings?: ReadonlyMap<string, PerformanceRating>, goals?: ReadonlyMap<string, number | null>, substitutions?: readonly HistoricalSubstitution[]) {
   const response = action === 'edit'
-    ? await client().rpc('manage_match_history_with_performance', {
+    ? await client().rpc(substitutions?.length ? 'replace_match_history_players_with_performance' : 'manage_match_history_with_performance', {
       p_match_id: matchId,
       p_outcome: outcome ?? null,
       p_goal_difference: goalDifference ?? null,
       p_performance_ratings: participantRatings(performanceRatings ?? new Map(), goals),
+      ...(substitutions?.length ? { p_substitutions: substitutions.map(({ outgoingPlayerId, incomingPlayerId, team, ordinal }) => ({ outgoing_player_id: outgoingPlayerId, incoming_player_id: incomingPlayerId, team, ordinal })) } : {}),
     })
     : await client().rpc('manage_match_history', {
     p_match_id: matchId,

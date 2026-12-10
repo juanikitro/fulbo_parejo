@@ -82,3 +82,13 @@ La integración conecta `App.planGuestMatch` al mismo optimizador de posiciones 
 - Límites y latencia ocasional de planes gratuitos de Vercel/Supabase.
 - Las cuotas y APIs actuales deben verificarse en documentación oficial antes de implementar la integración.
 - No exponer claves de servicio en el cliente; toda tabla pública debe usar RLS con ownership por cuenta.
+
+## Sustituciones en resultados históricos
+
+Al editar un partido, cada jugador tiene una acción accesible **Cambiar**. La lista ofrece jugadores activos del plantel que no participan en ese partido y al jugador no asignado, si existe. El reemplazo conserva el equipo y la posición (ordinal) del jugador saliente; los cambios pendientes se coordinan entre ambos equipos para impedir duplicados. En la misma edición se puede deshacer un cambio eligiendo de nuevo al titular original.
+
+El reemplazante comienza con rendimiento normal y goles desconocidos; los goles y la valoración guardados del jugador saliente no se transfieren. Los datos del resultado, los demás participantes y sus estadísticas se conservan. Al confirmar cambios, el backend valida rol, plantel, jugador activo, equipo/posición y unicidad bajo el lock de línea temporal del roster; actualiza todos los reemplazos y reutiliza una sola vez la validación y reproducción Elo de la edición existente. Si entra el jugador no asignado, el jugador saliente ocupa esa plaza para evitar solapamientos. Sin sustituciones, el cliente sigue llamando al RPC de edición existente, de modo que clientes anteriores y el comportamiento de edición previo no cambian.
+
+La migración `20261210190000_match_history_substitutions.sql` agrega únicamente el RPC; no modifica registros ni agrega tablas. El dump de esquema incluye automáticamente sus funciones dentro de `fulbo_parejo`; la política de inventario de tablas del backup no requiere cambios. El rollback consiste en retirar esta función, sin restaurar datos. Antes de desplegarla, aplicar el dump/backup habitual de la base y luego la migración; el comportamiento nuevo requiere que ambos estén actualizados.
+
+**Verificación local:** las pruebas Vitest fijan el filtro de opciones, la restauración durante el borrador, la exclusión de entradas duplicadas y el mapeo de equipos/posiciones. `supabase/tests/match_history_substitutions.sql` prueba permisos, roster cruzado, archivados, duplicados, cambio de plaza no asignada, resultados/estadísticas y replay contra la cadena PostgreSQL sintética. El navegador real y las capturas de pantalla quedan a cargo de la revisión integrada; no se usó producción ni datos reales.
