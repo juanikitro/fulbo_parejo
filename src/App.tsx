@@ -13,14 +13,15 @@ import { isGoalkeeper, operationalRating, positions, type MatchProposal, type Pl
 import type { ProposalPlayer } from './domain/matchProposalContract'
 import { playerColors, playerIcons, positionLabel } from './data/catalog'
 import { formatMatchShareText, formatMatchShareTitle, formatSharedPlayerName, formatShareMovement } from './lib/matchShare'
-import { acceptRosterInvitation, createPlayer, createRosterInvitation, ensureRoster, getRosterRole, listRosterAccess, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, loadProposalCatalog, manageMatchHistory, recordMatch, resetPlayerLearning, removeRosterAccess, setArchived, transferRosterOwnership, updatePlayer, updateRosterAccessRole, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
+import { acceptRosterInvitation, createPlayer, createRoster, createRosterInvitation, findExistingRosterId, getRosterRole, listRosterAccess, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, loadProposalCatalog, manageMatchHistory, recordMatch, renameRoster, resetPlayerLearning, removeRosterAccess, setArchived, transferRosterOwnership, updatePlayer, updateRosterAccessRole, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
 import { authErrorMessage } from './lib/authCallback'
 import { isTransientError, retry } from './lib/retry'
 import { browserStorage, clearPendingInvite, loadRosterForRole, readInviteToken, rememberPendingInvite, resolveStartupRoster, type StartupDeps, type StartupRoster } from './lib/rosterStartup'
 import { canInviteRole, canManageRosterAccess, generateWhatsAppInvitation, runOnce, type RosterAccessEntry, type RosterRole } from './lib/rosterAccess'
 import GuestMatchTab from './views/GuestMatchTab'
 import RosterAccessDialog from './views/RosterAccessDialog'
-import RosterSwitcher from './views/RosterSwitcher'
+import RosterNameEditor from './views/RosterNameEditor'
+import RosterSwitcher, { RosterSwitchConfirm } from './views/RosterSwitcher'
 import MatchGuestEditor from './views/MatchGuestEditor'
 import InstallPrompt, { InstallAppButton, useInstallPrompt } from './views/InstallPrompt'
 import { signInWithGoogle, signOut, supabase } from './lib/supabase'
@@ -311,11 +312,13 @@ function TeamSwapDialog({ teams, manual, selection, assignments, onClose, onSele
 
 type AppGuestMatchPlanner = (...args: [...Parameters<GuestMatchPlanner>, PairChemistry, TeamAssignments?]) => ReturnType<GuestMatchPlanner>
 
-export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { planGuestMatch?: AppGuestMatchPlanner }) {
+export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirstRosterSaved }: { planGuestMatch?: AppGuestMatchPlanner; onFirstRosterSaved?: () => void }) {
   const configured = Boolean(supabase)
   const [themePreference, setThemePreference] = useState<ThemePreference>(loadThemePreference)
   const [sessionReady, setSessionReady] = useState(!configured)
   const [userId, setUserId] = useState<string | null>(null)
+  const actor = useRef<string | null>(null)
+  const isAccountCurrent = useCallback(() => userId !== null && actor.current === userId, [userId])
   const [message, setMessage] = useState<string | null>(null)
 
   useEffect(() => {
@@ -351,6 +354,7 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { pla
     let authEventReceived = false
     const sync = (id: string | null) => {
       if (!live) return
+      actor.current = id
       setUserId(id)
       setSessionReady(true)
     }
@@ -377,10 +381,12 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner }: { pla
 
   if (!sessionReady) return <main className="app-shell"><header className="topbar"><h1>Fulbo<em>Parejo</em></h1><ThemeSelector preference={themePreference} onChange={changeThemePreference} /></header><section className="panel"><h2>Cargando tu vestuario…</h2></section></main>
   if (!userId) return <main className="landing-shell">{message && <NoticeToast message={message} onClose={() => setMessage(null)} />}<Suspense fallback={<TabLoader label="Armando la portada…" />}><LandingPage onLogin={() => void login()} themeControl={<ThemeSelector preference={themePreference} onChange={changeThemePreference} />} /></Suspense></main>
-  return <AuthenticatedApp key={userId} userId={userId} themePreference={themePreference} changeThemePreference={changeThemePreference} planGuestMatch={planGuestMatch} />
+  return <AuthenticatedApp key={userId} userId={userId} themePreference={themePreference} changeThemePreference={changeThemePreference} planGuestMatch={planGuestMatch} onFirstRosterSaved={onFirstRosterSaved} isAccountCurrent={isAccountCurrent} />
 }
 
-function AuthenticatedApp({ userId, themePreference, changeThemePreference, planGuestMatch }: {
+function AuthenticatedApp({ userId, themePreference, changeThemePreference, planGuestMatch, onFirstRosterSaved, isAccountCurrent }: {
+  onFirstRosterSaved?: () => void
+  isAccountCurrent: () => boolean
   planGuestMatch: AppGuestMatchPlanner
   userId: string
   themePreference: ThemePreference
@@ -391,6 +397,11 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const [rosterLoading, setRosterLoading] = useState(true)
   const [rosterId, setRosterId] = useState<string | null>(null)
   const [rosters, setRosters] = useState<RosterSummary[]>([])
+  const [needsRosterSetup, setNeedsRosterSetup] = useState(false)
+  const [startupAttempt, setStartupAttempt] = useState(0)
+  const [rosterSaving, setRosterSaving] = useState(false)
+  const [rosterSwitchTarget, setRosterSwitchTarget] = useState<string | null>(null)
+  const preferenceWrites = useRef(Promise.resolve())
   const [rosterRole, setRosterRole] = useState<RosterRole | null>(null)
   const [roleRevision, setRoleRevision] = useState(0)
   const [proposalCatalog, setProposalCatalog] = useState<ProposalPlayer[]>([])
@@ -459,7 +470,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     setPlayers([]); setLatestOffsets(new Map()); setChemistryPairs([]); setHistory([]); setHistoryHasMore(false)
     setHistoryLoadingMore(false); setEditorOpen(false); setEditingPlayer(null); setDraft(blankDraft)
     setFixedAssignments(noTeamAssignments); setAssignmentError(null)
-    setRosterLoading(true); setAccessOpen(false); setAccessEntries([]); setAccessLoadError(null); setAccessActionError(null)
+    setRosterSwitchTarget(null); setRosterLoading(true); setAccessOpen(false); setAccessEntries([]); setAccessLoadError(null); setAccessActionError(null)
     setEditingHistory(null); setRatingInfoOpen(false); setTab('match'); setSaving(false)
   }, [closePlayerDetail, discardProposal])
 
@@ -489,7 +500,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
           loadAccessibleRosters: () => retry(loadAccessibleRosters, rosterLoadRetry),
           loadActiveRosterId: () => retry(() => loadActiveRosterId(user.id), rosterLoadRetry),
           saveActiveRosterId: (id) => saveActiveRosterId(user.id, id),
-          ensureRoster: () => retry(() => ensureRoster(user), rosterLoadRetry),
+          findExistingRosterId: () => retry(() => findExistingRosterId(user.id), rosterLoadRetry),
         }
         const token = readInviteToken(window.location.search, browserStorage())
         let startup: StartupRoster
@@ -497,20 +508,25 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
           startup = await resolveStartupRoster(token, deps)
         } catch (error) {
           // A used or expired invitation must not lock the account out of its other rosters.
-          if (!token) throw error
+          if (!token || !live) throw error
           if (live) setMessage(error instanceof Error ? error.message : 'No se pudo aceptar la invitación.')
           startup = await resolveStartupRoster(null, deps)
         } finally {
-          if (token && live) { clearPendingInvite(browserStorage()); window.history.replaceState({}, '', window.location.pathname) }
+          if (token && live && isAccountCurrent()) { clearPendingInvite(browserStorage()); window.history.replaceState({}, '', window.location.pathname) }
         }
-        if (live) { activeRoster.current = startup.rosterId; setRosters(startup.rosters); setRosterId(startup.rosterId); if (startup.joined) setMessage('Te sumaste al plantel compartido.') }
-      } catch (error) {
-        if (live) { setRosterLoading(false); setMessage(error instanceof Error ? error.message : 'No se pudo cargar tu plantel.') }
-      }
+        if (live && isAccountCurrent()) {
+          activeRoster.current = startup.rosterId
+          setRosters(startup.rosters)
+          setRosterId(startup.rosterId)
+          setNeedsRosterSetup(startup.rosterId === null)
+          if (startup.joined) setMessage('Te sumaste al plantel compartido.')
+        }
+      } catch (error) { if (live) setMessage(error instanceof Error ? error.message : 'No se pudo cargar tu plantel.') }
+      finally { if (live && !activeRoster.current) setRosterLoading(false) }
     }
     void initializeRoster()
     return () => { live = false; rosterGeneration.current += 1; detailRequest.current += 1 }
-  }, [userId])
+  }, [userId, startupAttempt, isAccountCurrent])
 
   useEffect(() => {
     const db = supabase
@@ -610,10 +626,64 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     if (selected.has(id)) toggleCallup(id)
   }
   const selectRoster = (nextRosterId: string) => {
-    if (nextRosterId === rosterId) return
-    if ((selected.size > 0 || guests.length > 0 || match) && !window.confirm('¿Cambiar de plantel? Se descartan la convocatoria y los equipos armados.')) return
-    clearRosterScope(); activeRoster.current = nextRosterId; setRosterId(nextRosterId)
-    if (userId) void saveActiveRosterId(userId, nextRosterId).catch(() => setMessage('No pudimos recordar este plantel para tu próximo ingreso.'))
+    if (!isAccountCurrent() || nextRosterId === activeRoster.current) return
+    clearRosterScope()
+    activeRoster.current = nextRosterId
+    setRosterLoading(true)
+    setRosterId(nextRosterId)
+    // Persist switches in request order, even if loading a roster finishes before its preference write.
+    preferenceWrites.current = preferenceWrites.current.then(async () => {
+      if (!isAccountCurrent()) return
+      try { await saveActiveRosterId(userId, nextRosterId) }
+      catch {
+        if (isAccountCurrent() && activeRoster.current === nextRosterId)
+          setMessage('No pudimos recordar este plantel para tu próximo ingreso.')
+      }
+    })
+  }
+
+  const requestRosterSelect = (id: string) => {
+    if (id === activeRoster.current) return
+    if (rosterRole === 'player' || selected.size > 0 || guests.length > 0 || match || assignments.size > 0 || editorOpen || pendingResult || editingHistory) setRosterSwitchTarget(id)
+    else selectRoster(id)
+  }
+
+  const saveNewRoster = async (name: string) => {
+    const first = needsRosterSetup && !rosterId
+    if (!isAccountCurrent() || (!first && rosterRole !== 'owner')) return
+    setRosterSaving(true)
+    try {
+      // Recheck before the first insert, including after an ambiguous earlier response.
+      if (first && await retry(() => findExistingRosterId(userId), rosterLoadRetry)) {
+        if (!isAccountCurrent()) return
+        setNeedsRosterSetup(false)
+        setRosterLoading(true)
+        setStartupAttempt((attempt) => attempt + 1)
+        return
+      }
+      if (!isAccountCurrent()) return
+      const roster = await createRoster(userId, name)
+      if (!isAccountCurrent()) return
+      setRosters((current) => [...current, roster])
+      setNeedsRosterSetup(false)
+      setMessage(`“${roster.name}” está listo para cargar jugadores.`)
+      if (first) {
+        selectRoster(roster.id)
+        installPrompt.remindAfterMilestone({ kind: 'first-roster-saved' })
+        onFirstRosterSaved?.()
+      } else requestRosterSelect(roster.id)
+    } finally { setRosterSaving(false) }
+  }
+
+  const saveRosterName = async (name: string) => {
+    if (!userId || !rosterId || rosterRole !== 'owner' || !isAccountCurrent()) return
+    setRosterSaving(true)
+    try {
+      const roster = await renameRoster(rosterId, userId, name)
+      if (!isAccountCurrent() || activeRoster.current !== rosterId) return
+      setRosters((current) => current.map((entry) => entry.id === roster.id ? roster : entry))
+      setMessage('Nombre del plantel actualizado.')
+    } finally { setRosterSaving(false) }
   }
   const makeTeams = () => {
     if (!canManageRatings) return
@@ -889,11 +959,16 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
 
   return <main className="app-shell">
     {message && <NoticeToast message={message} onClose={() => setMessage(null)} />}
-    <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && rosters.length > 1 ? <RosterSwitcher currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading || inviting || Boolean(actionUserId)} onSelect={selectRoster} /> : null}</div><div className="header-actions">{installPrompt.canOpen && <InstallAppButton onOpen={installPrompt.openManually} />}{manager && <SystemHelpButton onOpen={() => setRatingInfoOpen(true)} />}<ThemeSelector preference={themePreference} onChange={changeThemePreference} />{manager && <button ref={accessButton} type="button" className="invite-button" aria-label="Acceso al plantel" title="Acceso al plantel" aria-haspopup="dialog" disabled={saving} onClick={() => { setAccessLoading(true); setAccessOpen(true) }}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving || inviting || Boolean(actionUserId)} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
+    <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && (rosterRole === 'owner' || rosters.length > 1) ? <RosterSwitcher key={JSON.stringify([rosterId, rosterRole])} currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading || rosterSaving || inviting || Boolean(actionUserId)} onSelect={requestRosterSelect} onCreate={rosterRole === 'owner' ? saveNewRoster : undefined} onRename={rosterRole === 'owner' ? saveRosterName : undefined} /> : null}</div><div className="header-actions">{installPrompt.canOpen && <InstallAppButton onOpen={installPrompt.openManually} />}{manager && <SystemHelpButton onOpen={() => setRatingInfoOpen(true)} />}<ThemeSelector preference={themePreference} onChange={changeThemePreference} />{manager && <button ref={accessButton} type="button" className="invite-button" aria-label="Acceso al plantel" title="Acceso al plantel" aria-haspopup="dialog" disabled={saving} onClick={() => { setAccessLoading(true); setAccessOpen(true) }}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving || inviting || Boolean(actionUserId)} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
     {installPrompt.open && <InstallPrompt onDismiss={installPrompt.dismiss} />}
     {rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> :
       rosterRole === 'player' && rosterId ? <GuestMatchTab key={rosterId} rosterId={rosterId} catalog={proposalCatalog} /> :
-      !manager && <section className="panel"><p>No se pudo abrir el plantel.</p></section>}
+      !rosterId && needsRosterSetup ? <RosterNameEditor inline title="Tu primer plantel" onSave={saveNewRoster} /> :
+      !manager && <section className="panel"><h2>No se pudo abrir el plantel</h2><button type="button" className="save-player" onClick={() => {
+        clearRosterScope()
+        if (rosterId) setRoleRevision((attempt) => attempt + 1)
+        else setStartupAttempt((attempt) => attempt + 1)
+      }}>Reintentar</button></section>}
     {manager && <>
     {canManageRatings && tab === 'squad' && <Suspense fallback={<TabLoader />}><SquadTab activePlayers={active} players={players} latestOffsets={latestOffsets} onCreatePlayer={() => openPlayerEditor()} onOpenPlayerDetail={openPlayerDetail} onEditPlayer={openPlayerEditor} onArchivePlayer={archive} onExport={() => downloadJson(players)} /></Suspense>}
     {tab === 'match' && (rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> : <section className="match-flow">
@@ -983,6 +1058,9 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     {accessOpen && <RosterAccessDialog actorRole={rosterRole} entries={accessEntries} loading={accessLoading} loadError={accessLoadError} inviteError={accessActionError} inviting={inviting} actionUserId={actionUserId} onClose={closeAccess} onInvite={(role) => void invite(role)} onChangeRole={(entry, role) => void changeAccess(entry, role)} onRemove={(entry) => void changeAccess(entry, 'remove')} onTransfer={(entry) => void changeAccess(entry, 'transfer')} />}
     <nav className="bottom-nav">{([['squad', '👥', 'Plantel'], ['match', '⚽', 'Nuevo partido'], ['history', '📋', 'Historial']] as const).map(([key, icon, label]) => <button className={tab === key ? 'active' : ''} key={key} onClick={() => setTab(key)}><span>{icon}</span>{label}</button>)}</nav>
     </>}
+    {rosterSwitchTarget && <RosterSwitchConfirm
+      onCancel={() => setRosterSwitchTarget(null)}
+      onConfirm={() => { selectRoster(rosterSwitchTarget); setRosterSwitchTarget(null) }} />}
     <footer className="cafecito-support"><a href="https://cafecito.app/juanikitro" rel="noopener noreferrer" target="_blank">☕ <span>Doname un cafecito</span><span aria-hidden="true">↗</span></a></footer>
   </main>
 }

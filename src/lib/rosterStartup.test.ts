@@ -9,7 +9,7 @@ const deps = (overrides: Partial<StartupDeps> = {}): StartupDeps => ({
   loadAccessibleRosters: vi.fn().mockResolvedValue([own, shared]),
   loadActiveRosterId: vi.fn().mockResolvedValue(null),
   saveActiveRosterId: vi.fn().mockResolvedValue(undefined),
-  ensureRoster: vi.fn().mockResolvedValue('own'),
+  findExistingRosterId: vi.fn().mockResolvedValue('own'),
   ...overrides,
 })
 
@@ -20,7 +20,7 @@ describe('resolveStartupRoster', () => {
     await expect(resolveStartupRoster('token', d)).resolves.toEqual({ rosterId: 'shared', rosters: [own, shared], joined: true })
 
     expect(d.saveActiveRosterId).toHaveBeenCalledWith('shared')
-    expect(d.ensureRoster).not.toHaveBeenCalled()
+    expect(d.findExistingRosterId).not.toHaveBeenCalled()
   })
 
   it('reopens the remembered shared roster after a reload instead of the own roster', async () => {
@@ -28,25 +28,29 @@ describe('resolveStartupRoster', () => {
 
     await expect(resolveStartupRoster(null, d)).resolves.toEqual({ rosterId: 'shared', rosters: [own, shared], joined: false })
 
-    expect(d.ensureRoster).not.toHaveBeenCalled()
+    expect(d.findExistingRosterId).not.toHaveBeenCalled()
   })
 
-  it('falls back to ensureRoster when the remembered roster is no longer accessible', async () => {
+  it('falls back to findExistingRosterId when the remembered roster is no longer accessible', async () => {
     const d = deps({ loadActiveRosterId: vi.fn().mockResolvedValue('revoked') })
 
     await expect(resolveStartupRoster(null, d)).resolves.toMatchObject({ rosterId: 'own' })
 
-    expect(d.ensureRoster).toHaveBeenCalledOnce()
+    expect(d.findExistingRosterId).toHaveBeenCalledOnce()
   })
 
-  it('reloads the roster list when ensureRoster creates a new roster', async () => {
-    const created = { id: 'created', name: 'Mi plantel', ownerId: 'new' }
-    const d = deps({
-      loadAccessibleRosters: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([created]),
-      ensureRoster: vi.fn().mockResolvedValue('created'),
-    })
+  it('waits for an explicit first save when the account has no roster', async () => {
+    const d = deps({ loadAccessibleRosters: vi.fn().mockResolvedValue([]), findExistingRosterId: vi.fn().mockResolvedValue(null) })
+    await expect(resolveStartupRoster(null, d)).resolves.toEqual({ rosterId: null, rosters: [], joined: false })
+    expect(d.loadAccessibleRosters).toHaveBeenCalledOnce()
+    expect(d.saveActiveRosterId).not.toHaveBeenCalled()
+  })
 
+  it('opens a previously saved first roster without creating or renaming anything', async () => {
+    const created = { id: 'created', name: 'Fútbol de los viernes', ownerId: 'new' }
+    const d = deps({ loadAccessibleRosters: vi.fn().mockResolvedValue([created]), findExistingRosterId: vi.fn().mockResolvedValue('created') })
     await expect(resolveStartupRoster(null, d)).resolves.toEqual({ rosterId: 'created', rosters: [created], joined: false })
+    expect(d.saveActiveRosterId).not.toHaveBeenCalled()
   })
 
   it('still opens the invited roster when remembering it fails', async () => {

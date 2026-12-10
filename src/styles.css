@@ -310,3 +310,13 @@ html[data-theme='dark'] .roster-access-person small { color: #aebdaf; }
 .install-prompt-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .install-prompt-actions button { min-height: 44px; padding: 8px 14px; }
 .install-prompt-actions button:focus-visible { outline: 3px solid #f2b13f; outline-offset: 2px; }
+
+.roster-native-dialog { width: min(calc(100% - 32px), 430px); max-height: min(86dvh, 610px); overflow-y: auto; color: inherit; }
+.roster-native-dialog:not([open]) { display: none; }
+.roster-native-dialog::backdrop { background: #07130a99; }
+.roster-name-dialog form { display: grid; gap: 16px; }
+.roster-name-dialog.panel { width: min(100%, 430px); margin: 24px auto; }
+.roster-switch-confirm h2, .roster-switch-confirm p { margin: 0; }
+.roster-lifecycle-actions { grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr)); }
+.roster-native-dialog button, .roster-name-dialog input { min-height: 44px; }
+.roster-native-dialog :focus-visible, .roster-name-dialog :focus-visible { outline: 3px solid #f2b13f; outline-offset: 3px; }

@@ -1,4 +1,3 @@
-import type { User } from '@supabase/supabase-js'
 import type { ChemistryMatch } from '../domain/chemistry'
 import type { Player, Position, Team } from '../domain/types'
 import type { PerformanceRating, RecordedResult } from '../domain/elo'
@@ -63,23 +62,45 @@ const fromRow = (row: PlayerRow): Player => ({
   archived: Boolean(row.archived_at),
 })
 
-export async function ensureRoster(user: User) {
+type RosterRow = { id: string; name: string; owner_id: string }
+const rosterFields = 'id,name,owner_id'
+const toRosterSummary = (roster: RosterRow): RosterSummary => ({ id: roster.id, name: roster.name, ownerId: roster.owner_id })
+
+function validRosterName(name: string) {
+  const value = name.trim()
+  const length = Array.from(value).length
+  if (length < 2 || length > 40) throw new Error('El nombre debe tener entre 2 y 40 caracteres.')
+  return value
+}
+
+export async function findExistingRosterId(userId: string): Promise<string | null> {
   const db = client()
-  const existing = await db.from('rosters').select('id').eq('owner_id', user.id).order('created_at', { ascending: true }).limit(1).maybeSingle()
+  const existing = await db.from('rosters').select('id').eq('owner_id', userId).order('created_at', { ascending: true }).limit(1).maybeSingle()
   if (existing.error) throw existing.error
   if (existing.data) return existing.data.id as string
-  const membership = await db.from('roster_access').select('roster_id').eq('user_id', user.id).order('created_at').limit(1).maybeSingle()
+  const membership = await db.from('roster_access').select('roster_id').eq('user_id', userId).order('created_at').limit(1).maybeSingle()
   if (membership.error) throw membership.error
-  if (membership.data) return membership.data.roster_id as string
-  const created = await db.from('rosters').insert({ owner_id: user.id, name: 'Mi plantel' }).select('id').single()
-  if (created.error) throw created.error
-  return created.data.id as string
+  return membership.data?.roster_id as string | undefined ?? null
+}
+
+export async function createRoster(userId: string, name: string): Promise<RosterSummary> {
+  const value = validRosterName(name)
+  const response = await client().from('rosters').insert({ owner_id: userId, name: value }).select(rosterFields).single()
+  if (response.error) throw new Error('No se pudo crear el plantel. Revisá tus planteles antes de volver a intentar.')
+  return toRosterSummary(response.data as RosterRow)
+}
+
+export async function renameRoster(rosterId: string, userId: string, name: string): Promise<RosterSummary> {
+  const value = validRosterName(name)
+  const response = await client().from('rosters').update({ name: value }).eq('id', rosterId).eq('owner_id', userId).select(rosterFields).single()
+  if (response.error) throw new Error('No se pudo renombrar el plantel.')
+  return toRosterSummary(response.data as RosterRow)
 }
 
 export async function loadAccessibleRosters(): Promise<RosterSummary[]> {
-  const response = await client().from('rosters').select('id,name,owner_id').order('created_at')
+  const response = await client().from('rosters').select(rosterFields).order('created_at')
   if (response.error) throw response.error
-  return (response.data as { id: string; name: string; owner_id: string }[]).map((roster) => ({ id: roster.id, name: roster.name, ownerId: roster.owner_id }))
+  return (response.data as RosterRow[]).map(toRosterSummary)
 }
 
 export async function loadActiveRosterId(userId: string) {
