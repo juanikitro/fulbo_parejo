@@ -27,3 +27,15 @@ export function formatDate(value: string) {
 export function metric(value: number | null | undefined, suffix = '') {
   return typeof value === 'number' && Number.isFinite(value) ? `${numberFormat.format(value)}${suffix}` : '—'
 }
+
+export function adminInterval(preset: PeriodPreset, from: string, to: string, current = new Date()) {
+  if (preset === 'all') return {}
+  if (preset === 'custom') return { from, to }
+  const start = new Date(current)
+  start.setUTCHours(0, 0, 0, 0)
+  const end = new Date(start)
+  end.setUTCDate(end.getUTCDate() + 1)
+  const days = { today: 1, '7d': 7, '30d': 30, '90d': 90 }[preset]
+  start.setUTCDate(start.getUTCDate() - days + 1)
+  return { from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) }
+}

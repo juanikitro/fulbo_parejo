@@ -368,3 +368,15 @@ html[data-theme='dark'] :is(.admin-page :focus-visible, .admin-dashboard-link:fo
 @media (max-width: 680px) {
   .admin-executive-grid, .admin-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.admin-directory-list { list-style: none; padding: 0; margin: 12px 0; }
+.admin-directory-list li, .admin-directory-detail header, .admin-pager { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.admin-directory-list li, .admin-directory-detail header { justify-content: space-between; }
+.admin-directory-list li { border-block-end: 1px solid #c9c2a5; padding: 12px 0; overflow-wrap: anywhere; }
+.admin-directory-list li > div { flex: 1 1 15rem; min-width: 0; }
+.admin-directory-list small { display: block; }
+.admin-directory-detail { margin-top: 16px; overflow-wrap: anywhere; }
+.admin-directory-groups { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.admin-directory-groups ul { padding-inline-start: 20px; }
+.admin-pager button:disabled { opacity: .6; cursor: default; }
+html[data-theme='dark'] .admin-directory-list li { border-color: #3c5142; }

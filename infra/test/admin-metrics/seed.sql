@@ -1,9 +1,15 @@
 SET search_path TO fulbo_parejo, public;
+\if :{?directory}
+INSERT INTO rosters (id, owner_id, name, created_at, updated_at)
+SELECT ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, u.id, 'Synthetic extra roster ' || n, '2026-07-01', '2026-07-01'
+FROM generate_series(100,109) n CROSS JOIN auth.users u WHERE email = 'admin@fixture.invalid';
+\else
 INSERT INTO admin_users SELECT id, 'superadmin' FROM auth.users WHERE email = 'admin@fixture.invalid';
-INSERT INTO rosters SELECT 1, id, 'Synthetic secret roster', '2026-08-01', '2026-08-02' FROM auth.users WHERE email = 'owner@fixture.invalid';
-INSERT INTO roster_members SELECT 1, id, 'technical', '2026-08-01' FROM auth.users WHERE email = 'coach@fixture.invalid';
-INSERT INTO players (id, roster_id, name, preferred_position, base_rating, created_at) VALUES (1, 1, 'Synthetic secret player', 'forward', 96.31415, '2026-08-01');
-INSERT INTO matches VALUES (1, 1, 5, 'completed', 100, '2026-08-01', '2026-08-20');
-INSERT INTO match_participants VALUES (1, 1, 1, 0, 42.98765, NULL);
-INSERT INTO match_results VALUES (1, 'draw', 0, '2026-08-04');
-INSERT INTO roster_invitations VALUES (1, 1, '2026-08-03', '2026-08-02', NULL, NULL, '2026-08-01');
+INSERT INTO rosters SELECT '00000000-0000-4000-8000-000000000001', id, 'Synthetic secret roster', '2026-08-01', '2026-08-02' FROM auth.users WHERE email = 'owner@fixture.invalid';
+INSERT INTO roster_access SELECT '00000000-0000-4000-8000-000000000001', id, 'technical', '2026-08-01' FROM auth.users WHERE email = 'coach@fixture.invalid';
+INSERT INTO players (id, roster_id, name, preferred_position, base_rating, created_at) VALUES ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Synthetic secret player', 'forward', 96.31415, '2026-08-01');
+INSERT INTO matches VALUES ('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000001', 5, 'completed', 100, '2026-08-01', '2026-08-20');
+INSERT INTO match_participants VALUES ('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002', 1, 0, 42.98765, NULL);
+INSERT INTO match_results VALUES ('00000000-0000-4000-8000-000000000003', 'draw', 0, '2026-08-04');
+INSERT INTO roster_invitations VALUES ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000001', '2026-08-03', '2026-08-02', NULL, NULL, '2026-08-01', 'fixture-token');
+\endif

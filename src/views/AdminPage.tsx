@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AdminRequestError, adminRequest } from '../admin/api'
-import { formatDate, metric, periodOptions, validAdminRange } from '../admin/metrics'
-import type { AdminSummary, PeriodPreset } from '../admin/types'
+import { adminInterval, formatDate, metric, periodOptions, validAdminRange } from '../admin/metrics'
+import type { AdminDetailPage, AdminDetailRow, AdminDirectoryPage, AdminDirectoryRow, AdminPageInfo, AdminResource, AdminSummary, PeriodPreset } from '../admin/types'
 
-type Section = 'summary' | 'adoption'
+type Section = 'summary' | 'adoption' | AdminResource
 type Load = { key: string; state: 'ready'; summary: AdminSummary } | { key: string; state: 'denied' | 'error' }
 
 const positionLabel: Record<string, string> = { goalkeeper: 'Arquero', defender: 'Defensor', midfielder: 'Mediocampista', forward: 'Delantero' }
@@ -142,11 +142,167 @@ function Adoption({ summary }: { summary: AdminSummary }) {
   )
 }
 
+const directoryLabels: Record<AdminResource, string> = {
+  users: 'Usuarios', rosters: 'Planteles', matches: 'Partidos', invitations: 'Invitaciones',
+}
+const groupLabels: Record<string, string> = {
+  technical: 'Planteles como cuerpo técnico', owner: 'Propietario', staff: 'Cuerpo técnico',
+  players: 'Jugadores', matches: 'Partidos del plantel', teamOne: 'Equipo 1', teamTwo: 'Equipo 2',
+}
+const stateLabels: Record<string, string> = {
+  accepted: 'Aceptada', pending: 'Pendiente', expired: 'Vencida', completed: 'Completo', confirmed: 'Confirmado',
+}
+const outcomeLabels: Record<string, string> = { draw: 'Empate', team_one: 'Ganó el equipo 1', team_two: 'Ganó el equipo 2' }
+const adminDate = (date?: string | null) => date ? formatDate(date.slice(0, 10)) : 'Sin fecha'
+const displayStatus = (state: string | null) => state ? stateLabels[state] ?? 'Sin estado' : 'Sin estado'
+
+type DirectoryLoad<T> = { key: string; data: T } | { key: string; problem: AdminRequestError['kind'] }
+const adminProblem = (error: unknown) => error instanceof AdminRequestError ? error.kind : 'unavailable'
+function DirectoryProblem({ problem, onRetry }: { problem: AdminRequestError['kind']; onRetry: () => void }) {
+  return <div role="status">
+    <p>{problem === 'denied' ? 'No tenés permiso para acceder a esta sección.'
+      : problem === 'not_found' ? 'El registro no está disponible.'
+        : problem === 'invalid_request' ? 'La consulta no es válida.' : 'No se pudieron cargar los datos.'}</p>
+    {problem === 'unavailable' && <button type="button" onClick={onRetry}>Reintentar</button>}
+  </div>
+}
+
+function Pager({ data, onPage, label }: { data: AdminPageInfo; onPage: (page: number) => void; label: string }) {
+  return <nav className="admin-pager" aria-label={label}>
+    <span>Página {data.page}</span>
+    <button type="button" disabled={data.page === 1} onClick={() => onPage(data.page - 1)}>Anterior</button>
+    <button type="button" disabled={!data.hasMore} onClick={() => onPage(data.page + 1)}>Siguiente</button>
+    {data.truncated && <p className="muted">Se alcanzó el límite de páginas de esta consulta.</p>}
+  </nav>
+}
+
+function directoryCopy(row: AdminDirectoryRow): { title: string; lines: string[] } {
+  if ('email' in row) return {
+    title: row.name ?? row.email ?? 'Cuenta sin nombre',
+    lines: [row.name && row.email ? row.email : '', `Alta: ${adminDate(row.createdAt)} · Último acceso: ${adminDate(row.lastSignInAt)}`],
+  }
+  if ('owner' in row) return {
+    title: row.name ?? 'Plantel sin nombre', lines: [`Propietario: ${row.owner ?? 'Sin dato'} · Actualizado: ${adminDate(row.updatedAt)}`],
+  }
+  if ('creator' in row) return {
+    title: row.roster ?? 'Plantel no disponible',
+    lines: [`${displayStatus(row.status)} · Creador: ${row.creator ?? 'Sin dato'}`, `Creada: ${adminDate(row.createdAt)} · Vence: ${adminDate(row.expiresAt)}`, row.acceptedAt ? `Aceptada: ${adminDate(row.acceptedAt)}` : ''],
+  }
+  return {
+    title: `${row.roster ?? 'Plantel no disponible'} · ${adminDate(row.createdAt)}`,
+    lines: [`${displayStatus(row.status)} · ${metric(row.teamSize)} por equipo · Escala Elo ${metric(row.ratingScale)}`,
+      row.outcome ? `${outcomeLabels[row.outcome] ?? 'Resultado registrado'}${row.margin === null ? '' : ` · Diferencia: ${row.margin}`}` : 'Sin resultado'],
+  }
+}
+
+function detailCopy(row: AdminDetailRow) {
+  const text = [row.label, row.date ? adminDate(row.date) : null, row.status ? displayStatus(row.status) : null]
+  if ('position' in row) text.push(row.position ? positionLabel[row.position] ?? 'Sin posición' : 'Sin posición')
+  if (row.archived) text.push('Archivado')
+  if ('outcome' in row) text.push(row.outcome ? outcomeLabels[row.outcome] ?? 'Resultado registrado' : 'Sin resultado')
+  // These two historical values are authorized only in the detail of a specific match.
+  if ('ratingOffset' in row) text.push(`Ajuste Elo: ${metric(row.ratingOffset)}`)
+  if ('performance' in row) text.push(`Rendimiento: ${metric(row.performance)}`)
+  return text.filter(Boolean).join(' · ') || 'Sin dato'
+}
+
+function DirectoryDetail({ resource, id, onClose }: { resource: Exclude<AdminResource, 'invitations'>; id: string; onClose: () => void }) {
+  const [page, setPage] = useState(1)
+  const [revision, refresh] = useState(0)
+  const [load, setLoad] = useState<DirectoryLoad<AdminDetailPage>>()
+  const heading = useRef<HTMLHeadingElement>(null)
+  const key = `${id}:${page}:${revision}`
+  const current = load?.key === key ? load : undefined
+  useEffect(() => { heading.current?.focus() }, [id])
+  useEffect(() => {
+    let active = true
+    void adminRequest('directory-detail', { resource, id, page }).then((data) => {
+      if (active) setLoad({ key, data })
+    }).catch((error: unknown) => { if (active) setLoad({ key, problem: adminProblem(error) }) })
+    return () => { active = false }
+  }, [resource, id, page, key])
+
+  return <section className="panel admin-directory-detail" aria-labelledby="directory-detail-heading">
+    <header><h3 tabIndex={-1} ref={heading} id="directory-detail-heading">Detalle protegido</h3><button type="button" onClick={onClose}>Cerrar detalle</button></header>
+    {!current ? <p role="status">Cargando detalle…</p> : 'problem' in current
+      ? <DirectoryProblem problem={current.problem} onRetry={() => refresh((value) => value + 1)} />
+      : <>
+        {current.data.title && <p>{current.data.title}</p>}
+        <div className="admin-directory-groups">{current.data.groups.map((group) => <section key={group.kind}>
+          <h4>{groupLabels[group.kind]}</h4>
+          {group.items.length ? <ul>{group.items.map((item, index) => <li key={index}>{detailCopy(item)}</li>)}</ul> : <p className="muted">Sin registros en esta página.</p>}
+        </section>)}</div>
+        <Pager data={current.data} onPage={setPage} label="Páginas del detalle" />
+      </>}
+  </section>
+}
+
+function AdminDirectory({ resource, range }: { resource: AdminResource; range: { from?: string; to?: string } }) {
+  const [page, setPage] = useState(1)
+  const [revision, refresh] = useState(0)
+  const [status, setStatus] = useState('')
+  const [ratingScale, setRatingScale] = useState('')
+  const [teamSize, setTeamSize] = useState('')
+  const [load, setLoad] = useState<DirectoryLoad<AdminDirectoryPage>>()
+  const [detail, setDetail] = useState<string | null>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const { from, to } = range
+  const key = JSON.stringify([resource, page, revision, status, ratingScale, teamSize, from, to])
+  const current = load?.key === key ? load : undefined
+  const reset = () => { setDetail(null); setPage(1); refresh((value) => value + 1) }
+  useEffect(() => {
+    let active = true
+    void adminRequest('directory', {
+      resource, page, status: status || undefined, from, to,
+      ratingScale: ratingScale ? Number(ratingScale) : undefined, teamSize: teamSize ? Number(teamSize) : undefined,
+    }).then((data) => { if (active) setLoad({ key, data }) })
+      .catch((error: unknown) => { if (active) setLoad({ key, problem: adminProblem(error) }) })
+    return () => { active = false }
+  }, [resource, page, status, ratingScale, teamSize, from, to, key])
+
+  return <section className="panel admin-directory" aria-labelledby="admin-directory-title">
+    <h2 id="admin-directory-title">{directoryLabels[resource]}</h2>
+    {(resource === 'matches' || resource === 'invitations') && <div className="admin-filters">
+      <label>Estado<select value={status} onChange={(event) => { setStatus(event.target.value); reset() }}>
+        <option value="">Todos</option>
+        {(resource === 'matches' ? ['confirmed', 'completed'] : ['accepted', 'pending', 'expired']).map((value) => <option key={value} value={value}>{stateLabels[value]}</option>)}
+      </select></label>
+      {resource === 'matches' && <>
+        <label>Escala<select value={ratingScale} onChange={(event) => { setRatingScale(event.target.value); reset() }}>
+          <option value="">Todas</option><option value="10">10</option><option value="100">100</option>
+        </select></label>
+        <label>Jugadores por equipo<select value={teamSize} onChange={(event) => { setTeamSize(event.target.value); reset() }}>
+          <option value="">Todos</option>{[1, 2, 3, 4, 5, 6, 7, 8].map((size) => <option key={size} value={size}>{size}</option>)}
+        </select></label>
+      </>}
+    </div>}
+    {!current ? <p role="status">Cargando listado…</p> : 'problem' in current
+      ? <DirectoryProblem problem={current.problem} onRetry={() => refresh((value) => value + 1)} />
+      : <>
+        {current.data.items.length ? <ul className="admin-directory-list">{current.data.items.map((row) => {
+          const { title, lines } = directoryCopy(row)
+          return <li key={row.id}><div><strong>{title}</strong>{lines.filter(Boolean).map((line) => <small key={line}>{line}</small>)}</div>
+            {resource !== 'invitations' && <button type="button" aria-label={`Ver detalle: ${title}`} onClick={(event) => {
+              trigger.current = event.currentTarget
+              setDetail(row.id)
+            }}>Ver detalle</button>}
+          </li>
+        })}</ul> : <p role="status">No hay registros para esta consulta.</p>}
+        <Pager data={current.data} onPage={(next) => { setDetail(null); setPage(next); refresh((value) => value + 1) }} label="Páginas del listado" />
+        {detail && resource !== 'invitations' && <DirectoryDetail key={detail} resource={resource} id={detail} onClose={() => {
+          setDetail(null); trigger.current?.focus()
+        }} />}
+      </>}
+  </section>
+}
+
 export default function AdminPage({ onExit }: { onExit: () => void }) {
   const [section, setSection] = useState<Section>('summary')
   const [preset, setPreset] = useState<PeriodPreset>('30d')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
+  const [access, setAccess] = useState<'allowed' | 'denied' | 'error'>()
+  const [accessCheck, retryAccess] = useState(0)
   const [revision, refresh] = useState(0)
   const [load, setLoad] = useState<Load>()
   const ready = validAdminRange(preset, from, to)
@@ -154,17 +310,30 @@ export default function AdminPage({ onExit }: { onExit: () => void }) {
   const requestTo = preset === 'custom' ? to : undefined
   const requestKey = JSON.stringify([preset, requestFrom, requestTo, revision])
   const current = load?.key === requestKey ? load : undefined
+  const overview = section === 'summary' || section === 'adoption'
+  const needsPeriod = overview || section === 'matches'
+  const range = section === 'matches' ? adminInterval(preset, from, to) : {}
 
   useEffect(() => {
-    if (!ready) return
+    let active = true
+    void adminRequest('access').then((reply) => {
+      if (active) setAccess(reply.isAdmin === true && reply.role === 'superadmin' ? 'allowed' : 'denied')
+    }).catch((error: unknown) => {
+      if (active) setAccess(adminProblem(error) === 'denied' ? 'denied' : 'error')
+    })
+    return () => { active = false }
+  }, [accessCheck])
+
+  useEffect(() => {
+    if (!overview || !ready || access !== 'allowed') return
     let active = true
     void adminRequest('summary', { preset, from: requestFrom, to: requestTo }).then((summary) => {
       if (active) setLoad({ key: requestKey, state: 'ready', summary })
     }).catch((error: unknown) => {
-      if (active) setLoad({ key: requestKey, state: error instanceof AdminRequestError && error.kind === 'denied' ? 'denied' : 'error' })
+      if (active) setLoad({ key: requestKey, state: adminProblem(error) === 'denied' ? 'denied' : 'error' })
     })
     return () => { active = false }
-  }, [preset, ready, requestFrom, requestKey, requestTo])
+  }, [overview, ready, access, preset, requestFrom, requestKey, requestTo])
 
   return (
     <main className="admin-page">
@@ -172,34 +341,38 @@ export default function AdminPage({ onExit }: { onExit: () => void }) {
         <div><p className="eyebrow">TABLERO INTERNO · SOLO LECTURA</p><h1>Administración</h1></div>
         <button type="button" onClick={onExit}>Volver a Fulbo Parejo</button>
       </header>
-      {current?.state === 'denied' ? (
+      {access === 'denied' || (overview && current?.state === 'denied') ? (
         <section className="panel admin-access-message" role="status">
           <h2>No tenés permiso para acceder a esta sección</h2>
           <p>No se cargaron datos administrativos.</p>
         </section>
-      ) : <>
-        <section className="admin-filters" aria-label="Filtros del tablero">
+      ) : access === 'error' ? <section className="panel">
+        <p role="status">No se pudo verificar el permiso.</p>
+        <button type="button" onClick={() => { setAccess(undefined); retryAccess((value) => value + 1) }}>Reintentar</button>
+      </section> : access !== 'allowed' ? <p className="admin-state" role="status">Verificando el permiso y cargando el tablero…</p> : <>
+        <nav className="admin-nav" aria-label="Secciones administrativas">
+          <button type="button" aria-pressed={section === 'summary'} onClick={() => { if (section !== 'summary') { setSection('summary'); refresh((value) => value + 1) } }}>Resumen</button>
+          <button type="button" aria-pressed={section === 'adoption'} onClick={() => { if (section !== 'adoption') { setSection('adoption'); refresh((value) => value + 1) } }}>Uso</button>
+          {(Object.keys(directoryLabels) as AdminResource[]).map((item) => <button type="button" key={item} aria-pressed={section === item} onClick={() => setSection(item)}>{directoryLabels[item]}</button>)}
+        </nav>
+        {needsPeriod && <section className="admin-filters" aria-label="Filtros de período">
           <label>Período<select value={preset} onChange={(event) => { setPreset(event.target.value as PeriodPreset); refresh((value) => value + 1) }}>{periodOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
           {preset === 'custom' && <>
             <label>Desde (incluido)<input type="date" value={from} onChange={(event) => { setFrom(event.target.value); refresh((value) => value + 1) }} /></label>
             <label>Hasta (no incluido)<input type="date" value={to} onChange={(event) => { setTo(event.target.value); refresh((value) => value + 1) }} /></label>
           </>}
-        </section>
-        {!ready ? <p className="admin-state" role="status">Elegí dos fechas en orden para consultar el tablero.</p>
-          : !current ? <p className="admin-state" role="status">Verificando el permiso y cargando el tablero…</p>
+        </section>}
+        {needsPeriod && !ready ? <p className="admin-state" role="status">Elegí dos fechas en orden para consultar el tablero.</p>
+          : overview ? !current ? <p className="admin-state" role="status">Cargando el tablero…</p>
             : current.state === 'error' ? <section className="panel admin-access-message" role="status">
               <h2>No se pudo cargar el tablero</h2>
               <p>No hay datos disponibles para esta consulta.</p>
               <button type="button" onClick={() => refresh((value) => value + 1)}>Reintentar</button>
-            </section>
-              : current.state === 'ready' && <>
-                <p className="muted">{current.summary.range.label} · datos actualizados al consultar</p>
-                <nav className="admin-nav" aria-label="Secciones administrativas">
-                  <button type="button" aria-pressed={section === 'summary'} onClick={() => setSection('summary')}>Resumen</button>
-                  <button type="button" aria-pressed={section === 'adoption'} onClick={() => setSection('adoption')}>Uso</button>
-                </nav>
-                {section === 'summary' ? <AdminOverview summary={current.summary} /> : <Adoption summary={current.summary} />}
-              </>}
+            </section> : current.state === 'ready' && <>
+              <p className="muted">{current.summary.range.label} · datos actualizados al consultar</p>
+              {section === 'summary' ? <AdminOverview summary={current.summary} /> : <Adoption summary={current.summary} />}
+            </>
+          : <AdminDirectory key={`${section}:${range.from ?? ''}:${range.to ?? ''}`} resource={section} range={range} />}
       </>}
     </main>
   )

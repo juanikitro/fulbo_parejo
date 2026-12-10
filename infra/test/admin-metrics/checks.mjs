@@ -54,6 +54,52 @@ if (process.argv[2] === 'key') {
     }
   }
 
+  if (process.argv[2] === 'directory') {
+    for (const [role, token, status] of [['anonymous', undefined, 401], ['invalid', 'invalid', 401], ['owner', tokens.owner, 403], ['coach', tokens.coach, 403], ['ordinary', tokens.ordinary, 403]]) {
+      for (const name of ['directory', 'directory-detail']) {
+        const out = await action(name, token, { resource: 'matches', page: 1, id: '00000000-0000-4000-8000-000000000003' })
+        assert.equal(out.status, status, `${role}/${name}`)
+        redacted(await out.json())
+      }
+    }
+    async function read(name, fields, status = 200) {
+      const out = await action(name, tokens.admin, fields)
+      assert.equal(out.status, status, `${name}/${fields.resource}`)
+      assert.equal(out.headers.get('cache-control'), 'no-store')
+      return out.json()
+    }
+    const users = await read('directory', { resource: 'users', page: 1 })
+    assert.equal(users.items.length, 4)
+    assert.deepEqual(Object.keys(users.items[0]).sort(), ['createdAt', 'email', 'id', 'lastSignInAt', 'name'])
+    const coach = users.items.find(({ email: address }) => address === email('coach'))
+    const coachDetail = await read('directory-detail', { resource: 'users', id: coach.id })
+    assert.equal(coachDetail.groups[0].items[0].label, 'Synthetic secret roster')
+    const first = await read('directory', { resource: 'rosters', page: 1 })
+    const second = await read('directory', { resource: 'rosters', page: 2 })
+    assert.equal(first.items.length, 8)
+    assert.equal(first.hasMore, true)
+    assert.equal(second.items.length, 3)
+    assert.equal(second.hasMore, false)
+    assert.equal(new Set([...first.items, ...second.items].map(({ id }) => id)).size, 11)
+    const roster = await read('directory-detail', { resource: 'rosters', id: '00000000-0000-4000-8000-000000000001' })
+    assert.ok(roster.groups.some(({ items }) => items.some(({ label }) => label === 'Synthetic secret player')))
+    assert.doesNotMatch(JSON.stringify(roster), /96\.31415|learnedRating|elo_seed|token/i)
+    const matches = await read('directory', { resource: 'matches', page: 1, status: 'completed', from: '2026-08-01', to: '2026-08-02' })
+    assert.equal(matches.items.length, 1)
+    const match = await read('directory-detail', { resource: 'matches', id: matches.items[0].id })
+    assert.equal(match.groups[0].items[0].label, 'Synthetic secret player')
+    assert.match(JSON.stringify(match), /42\.98765/)
+    const invitations = await read('directory', { resource: 'invitations', status: 'accepted' })
+    assert.equal(invitations.items.length, 1)
+    assert.doesNotMatch(JSON.stringify(invitations), /token|fixture-token|accepted_by/i)
+    await read('directory', { resource: 'rosters', page: 101 }, 400)
+    await read('directory', { resource: 'matches', page: 1, from: '2026-02-31' }, 400)
+    await read('directory-detail', { resource: 'users', id: 'invalid' }, 400)
+    await read('directory-detail', { resource: 'rosters', id: '00000000-0000-4000-8000-000000009999' }, 404)
+    console.log('PASS: four fixed-shape directories, 10 denials, bounded pages and allowlisted details')
+    process.exit(0)
+  }
+
   const access = await action('access', tokens.admin)
   assert.equal(access.status, 200)
   assert.deepEqual(await access.json(), { isAdmin: true, role: 'superadmin' })

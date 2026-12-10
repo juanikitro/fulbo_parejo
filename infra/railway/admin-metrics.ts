@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.111.0";
 
-type Action = "access" | "summary" | "users" | "user-detail" | "rosters" | "roster-detail" | "matches" | "match-detail" | "invitations";
+type Action = "directory" | "directory-detail" | "access" | "summary" | "users" | "user-detail" | "rosters" | "roster-detail" | "matches" | "match-detail" | "invitations";
 type Row = Record<string, unknown>;
 
 const corsHeaders = {
@@ -222,6 +222,201 @@ function matchRows(data: Awaited<ReturnType<typeof loadDataset>>) {
   return data.matches.map((match) => ({ id: String(match.id), roster: { id: match.roster_id, name: rosters.get(String(match.roster_id))?.name ?? "Plantel eliminado" }, status: match.status, teamSize: number(match.team_size), ratingScale: number(match.rating_scale), createdAt: string(match.created_at), updatedAt: string(match.updated_at), participants: data.participants.filter((participant) => participant.match_id === match.id).length, result: results.get(String(match.id)) ? { outcome: results.get(String(match.id))?.outcome, goalDifference: results.get(String(match.id))?.goal_difference, recordedAt: results.get(String(match.id))?.recorded_at } : null }));
 }
 
+type Resource = "users" | "rosters" | "matches" | "invitations";
+const directorySize = 8;
+const maxDirectoryPage = 100;
+const validId = (id: unknown): id is string => typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
+const safeText = (value: unknown, limit = 160) => string(value)?.slice(0, limit) ?? null;
+const safeNumber = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
+const directoryError = (code: "invalid_request" | "not_found" | "unavailable", status: number) => json({ code }, status);
+
+async function checkedRows(query: PromiseLike<{ data: unknown; error: unknown }>, max: number) {
+  const { data, error } = await query;
+  if (error || !Array.isArray(data) || data.length > max) throw new Error("directory query failed");
+  return data as Row[];
+}
+
+async function dbPage(query: any, page: number, tieBreaker = "id") {
+  const offset = (page - 1) * directorySize;
+  const ordered = query.order(tieBreaker);
+  const items = await checkedRows(ordered.range(offset, offset + directorySize), directorySize + 1);
+  let hasMore = items.length > directorySize;
+  if (items.length > 0 && items.length <= directorySize) {
+    // Distinguish a final short page from a gateway cap below the lookahead size.
+    const next = offset + items.length;
+    hasMore = (await checkedRows(ordered.range(next, next), 1)).length > 0;
+    if (hasMore && items.length < directorySize) throw new Error("directory page truncated by gateway");
+  }
+  return { items: items.slice(0, directorySize), hasMore };
+}
+
+async function accountById(admin: any, id: unknown): Promise<Row | null> {
+  if (!validId(id)) return null;
+  const { data, error } = await admin.auth.admin.getUserById(id);
+  if (error?.status === 404) return null;
+  if (error || !data?.user) throw new Error("directory identity unavailable");
+  return data.user;
+}
+
+function accountLabel(user: Row | null) {
+  return user === null ? null : safeText(displayName(user)) ?? safeText(user.email);
+}
+
+async function rowIndex(admin: any, table: string, columns: string, key: string, ids: unknown[]) {
+  const uniqueIds = unique(ids.filter(validId));
+  if (!uniqueIds.length) return new Map<string, Row>();
+  const chunks = [];
+  for (let index = 0; index < uniqueIds.length; index += directorySize) chunks.push(uniqueIds.slice(index, index + directorySize));
+  const records = (await Promise.all(chunks.map((chunk) =>
+    checkedRows(admin.from(table).select(columns).in(key, chunk).limit(chunk.length), chunk.length)
+  ))).flat();
+  return new Map(records.map((record) => [String(record[key]), record]));
+}
+
+async function accountIndex(admin: any, ids: unknown[]) {
+  const uniqueIds = unique(ids.filter(validId));
+  return new Map(await Promise.all(uniqueIds.map(async (id) => [id, accountLabel(await accountById(admin, id))] as const)));
+}
+
+async function directoryList(admin: any, resource: Resource, body: Row, page: number) {
+  let status = body.status;
+  if (status === "") status = undefined;
+  if (resource === "users") {
+    if (status !== undefined) return directoryError("invalid_request", 400);
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: directorySize });
+    if (error || !Array.isArray(data?.users) || data.users.length > directorySize) throw new Error("directory users unavailable");
+    const hasMore = data.total > page * directorySize || data.nextPage !== null && data.users.length === directorySize;
+    const items = data.users.map((user: Row) => ({
+      id: user.id, name: safeText(displayName(user)), email: safeText(user.email, 254),
+      createdAt: string(user.created_at), lastSignInAt: string(user.last_sign_in_at),
+    }));
+    return json({ page, hasMore: page < maxDirectoryPage && hasMore, truncated: page === maxDirectoryPage && hasMore, items });
+  }
+  if (resource === "rosters") {
+    if (status !== undefined) return directoryError("invalid_request", 400);
+    const data = await dbPage(admin.from("rosters").select("id, name, owner_id, updated_at"), page);
+    const owners = await accountIndex(admin, data.items.map((row) => row.owner_id));
+    return directoryPage(page, data.hasMore, data.items.map((row) => ({
+      id: row.id, name: safeText(row.name), owner: owners.get(String(row.owner_id)) ?? null, updatedAt: string(row.updated_at),
+    })));
+  }
+  if (resource === "matches") {
+    const from = body.from === undefined ? null : dateFilter(body.from);
+    const to = body.to === undefined ? null : dateFilter(body.to);
+    if ((body.from !== undefined && !from) || (body.to !== undefined && !to) || (from && to && from >= to)
+      || (status !== undefined && status !== "confirmed" && status !== "completed")
+      || (body.ratingScale !== undefined && body.ratingScale !== 10 && body.ratingScale !== 100)
+      || (body.teamSize !== undefined && (!Number.isInteger(body.teamSize) || Number(body.teamSize) < 1 || Number(body.teamSize) > 100))) {
+      return directoryError("invalid_request", 400);
+    }
+    let query = admin.from("matches").select("id, roster_id, team_size, status, rating_scale, created_at").order("created_at", { ascending: false });
+    if (from) query = query.gte("created_at", from + "T00:00:00Z");
+    if (to) query = query.lt("created_at", to + "T00:00:00Z");
+    if (status) query = query.eq("status", status);
+    if (body.ratingScale !== undefined) query = query.eq("rating_scale", body.ratingScale);
+    if (body.teamSize !== undefined) query = query.eq("team_size", body.teamSize);
+    const data = await dbPage(query, page);
+    const [rosters, results] = await Promise.all([
+      rowIndex(admin, "rosters", "id, name", "id", data.items.map((row) => row.roster_id)),
+      rowIndex(admin, "match_results", "match_id, outcome, goal_difference", "match_id", data.items.map((row) => row.id)),
+    ]);
+    return directoryPage(page, data.hasMore, data.items.map((row) => ({
+      id: row.id, roster: safeText(rosters.get(String(row.roster_id))?.name), status: string(row.status), teamSize: safeNumber(row.team_size),
+      ratingScale: safeNumber(row.rating_scale), createdAt: string(row.created_at),
+      outcome: string(results.get(String(row.id))?.outcome), margin: safeNumber(results.get(String(row.id))?.goal_difference),
+    })));
+  }
+  if (status !== undefined && status !== "accepted" && status !== "pending" && status !== "expired") return directoryError("invalid_request", 400);
+  const now = new Date();
+  let query = admin.from("roster_invitations").select("id, roster_id, created_by, created_at, expires_at, accepted_at").order("created_at", { ascending: false });
+  if (status === "accepted") query = query.not("accepted_at", "is", null);
+  if (status === "pending") query = query.is("accepted_at", null).gt("expires_at", now.toISOString());
+  if (status === "expired") query = query.is("accepted_at", null).lte("expires_at", now.toISOString());
+  const data = await dbPage(query, page);
+  const [rosters, creators] = await Promise.all([
+    rowIndex(admin, "rosters", "id, name", "id", data.items.map((row) => row.roster_id)),
+    accountIndex(admin, data.items.map((row) => row.created_by)),
+  ]);
+  return directoryPage(page, data.hasMore, data.items.map((row) => ({
+    id: row.id, roster: safeText(rosters.get(String(row.roster_id))?.name), creator: creators.get(String(row.created_by)) ?? null,
+    createdAt: string(row.created_at), expiresAt: string(row.expires_at), acceptedAt: string(row.accepted_at), status: statusForInvitation(row, now.getTime()),
+  })));
+}
+
+function directoryPage(page: number, hasMore: boolean, items: Row[]) {
+  return json({ page, hasMore: hasMore && page < maxDirectoryPage, truncated: hasMore && page === maxDirectoryPage, items });
+}
+
+type DetailItem = { label: string | null; date?: string | null; position?: string | null; outcome?: string | null; archived?: boolean; status?: string | null; ratingOffset?: number | null; performance?: number | null };
+function details(page: number, title: string | null, groups: { kind: string; items: DetailItem[]; hasMore: boolean }[]) {
+  const hasMore = groups.some((group) => group.hasMore);
+  return json({ title, page, groups, hasMore: hasMore && page < maxDirectoryPage, truncated: hasMore && page === maxDirectoryPage });
+}
+async function directoryDetail(admin: any, resource: Resource, id: string, page: number) {
+  if (resource === "invitations") return directoryError("invalid_request", 400);
+  if (resource === "users") {
+    const user = await accountById(admin, id);
+    if (!user) return directoryError("not_found", 404);
+    // The multiple-roster migration dropped the owner_id index. Do not scan
+    // all rosters to infer an account's owned roster list.
+    const member = await dbPage(admin.from("roster_access").select("roster_id").eq("user_id", id).eq("role", "technical"), page, "roster_id");
+    const shared = await rowIndex(admin, "rosters", "id, name", "id", member.items.map((row) => row.roster_id));
+    return details(page, accountLabel(user), [
+      { kind: "technical", items: member.items.map((row) => ({ label: safeText(shared.get(String(row.roster_id))?.name) })), hasMore: member.hasMore },
+    ]);
+  }
+  if (resource === "rosters") {
+    const roster = (await checkedRows(admin.from("rosters").select("id, name, owner_id").eq("id", id).limit(1), 1))[0];
+    if (!roster) return directoryError("not_found", 404);
+    const [members, players, matches] = await Promise.all([
+      dbPage(admin.from("roster_access").select("user_id").eq("roster_id", id).eq("role", "technical"), page, "user_id"),
+      dbPage(admin.from("players").select("id, name, preferred_position, archived_at").eq("roster_id", id), page),
+      dbPage(admin.from("matches").select("id, created_at, status").eq("roster_id", id).order("created_at", { ascending: false }), page),
+    ]);
+    const [accounts, results] = await Promise.all([
+      accountIndex(admin, [...members.items.map((row) => row.user_id), ...(page === 1 ? [roster.owner_id] : [])]),
+      rowIndex(admin, "match_results", "match_id, outcome", "match_id", matches.items.map((row) => row.id)),
+    ]);
+    return details(page, safeText(roster.name), [
+      ...(page === 1 ? [{ kind: "owner", items: [{ label: accounts.get(String(roster.owner_id)) ?? null }], hasMore: false }] : []),
+      { kind: "staff", items: members.items.map((row) => ({ label: accounts.get(String(row.user_id)) ?? null })), hasMore: members.hasMore },
+      { kind: "players", items: players.items.map((row) => ({ label: safeText(row.name), archived: !!row.archived_at, position: string(row.preferred_position) })), hasMore: players.hasMore },
+      { kind: "matches", items: matches.items.map((row) => ({ label: null, date: string(row.created_at), status: string(row.status), outcome: string(results.get(String(row.id))?.outcome) })), hasMore: matches.hasMore },
+    ]);
+  }
+  const match = (await checkedRows(admin.from("matches").select("id, roster_id").eq("id", id).limit(1), 1))[0];
+  if (!match) return directoryError("not_found", 404);
+  const [one, two, rosters] = await Promise.all([
+    dbPage(admin.from("match_participants").select("player_id, ordinal, rating_offset, performance_rating").eq("match_id", id).eq("team", 1), page, "ordinal"),
+    dbPage(admin.from("match_participants").select("player_id, ordinal, rating_offset, performance_rating").eq("match_id", id).eq("team", 2), page, "ordinal"),
+    rowIndex(admin, "rosters", "id, name", "id", [match.roster_id]),
+  ]);
+  const players = await rowIndex(admin, "players", "id, name, preferred_position", "id", unique([...one.items, ...two.items].map((row) => row.player_id)));
+  const team = (kind: string, data: Awaited<ReturnType<typeof dbPage>>) => ({
+    kind, hasMore: data.hasMore,
+    items: data.items.map((row) => {
+      const player = players.get(String(row.player_id));
+      return { label: safeText(player?.name), position: string(player?.preferred_position), ratingOffset: safeNumber(row.rating_offset), performance: safeNumber(row.performance_rating) };
+    }),
+  });
+  return details(page, safeText(rosters.get(String(match.roster_id))?.name), [team("teamOne", one), team("teamTwo", two)]);
+}
+
+async function runDirectory(admin: any, action: string, body: Row) {
+  const { resource, id } = body;
+  const page = body.page === undefined ? 1 : body.page;
+  if ((resource !== "users" && resource !== "rosters" && resource !== "matches" && resource !== "invitations")
+    || typeof page !== "number" || !Number.isInteger(page) || page < 1 || page > maxDirectoryPage) {
+    return directoryError("invalid_request", 400);
+  }
+  try {
+    if (action === "directory-detail") return validId(id) ? await directoryDetail(admin, resource, id, page) : directoryError("invalid_request", 400);
+    return await directoryList(admin, resource, body, page);
+  } catch {
+    return directoryError("unavailable", 503);
+  }
+}
+
 export async function handler(req: Request) {
     if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
     if (req.method !== "POST") return json({ message: "Método no permitido." }, 405);
@@ -245,6 +440,7 @@ export async function handler(req: Request) {
     if (roleError) return json({ message: "No se pudo verificar el permiso." }, 500);
     if (!adminRole) return json({ message: "No tenés permiso para acceder a esta sección." }, 403);
     if (action === "access") return json({ isAdmin: true, role: "superadmin" });
+    if (action === "directory" || action === "directory-detail") return runDirectory(ctx.supabaseAdmin, action, body);
     try {
       if (action === "summary") {
         const range = period(body);

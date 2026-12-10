@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { adminHash, formatDate, metric, validAdminRange } from './metrics'
+import { adminHash, adminInterval, formatDate, metric, validAdminRange } from './metrics'
 
 describe('admin presentation helpers', () => {
   it('recognizes only the historical admin home, never an auth or invitation hash', () => {
@@ -24,5 +24,11 @@ describe('admin presentation helpers', () => {
     expect(validAdminRange('custom', '2026-09-01', '2026-08-01')).toBe(false)
     expect(validAdminRange('custom', '2026-08-01', '2026-09-01')).toBe(true)
     expect(validAdminRange('30d', '', '')).toBe(true)
+  })
+
+  it('uses the dashboard UTC period for bounded match filtering', () => {
+    const clock = new Date('2026-08-01T23:50:00-03:00')
+    expect(adminInterval('7d', '', '', clock)).toEqual({ from: '2026-07-27', to: '2026-08-03' })
+    expect(adminInterval('all', '', '', clock)).toEqual({})
   })
 })
