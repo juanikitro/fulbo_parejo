@@ -11,7 +11,7 @@ const corsHeaders = {
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status,
-  headers: { ...corsHeaders, "Content-Type": "application/json; charset=utf-8" },
+  headers: { ...corsHeaders, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
 });
 
 const asRows = (value: unknown): Row[] => Array.isArray(value) ? value as Row[] : [];
@@ -56,36 +56,113 @@ async function loadDataset(admin: any) {
   return { users, rosters: asRows(rosters.data), members: asRows(members.data), players: asRows(players.data), matches: asRows(matches.data), participants: asRows(participants.data), results: asRows(results.data), invitations: asRows(invitations.data) };
 }
 
+const summaryLimit = 2_000;
+class IncompleteSummary extends Error {}
+
+async function loadSummaryUsers(admin: any) {
+  const users: Row[] = [];
+  const seen = new Set<string>();
+  const perPage = 100;
+  let expectedTotal: number | undefined;
+  for (let page = 1; page <= summaryLimit / perPage + 1; page += 1) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage });
+    if (error || !Array.isArray(data?.users)) throw new IncompleteSummary();
+    // Use the total when Auth reports it. Do not follow SDK link-derived page
+    // indexes: the next request uses the explicit page number.
+    if (Number.isSafeInteger(data.total) && data.total > 0) {
+      if (data.total > summaryLimit || (expectedTotal !== undefined && data.total !== expectedTotal)) throw new IncompleteSummary();
+      expectedTotal = data.total;
+    }
+    for (const user of data.users) {
+      if (typeof user.id !== "string" || seen.has(user.id)) throw new IncompleteSummary();
+      seen.add(user.id);
+      users.push({ created_at: user.created_at, last_sign_in_at: user.last_sign_in_at });
+    }
+    if (users.length > summaryLimit || (expectedTotal !== undefined && users.length > expectedTotal)) throw new IncompleteSummary();
+    if (expectedTotal === users.length) return users;
+    if (data.users.length < perPage) {
+      if (expectedTotal !== undefined) throw new IncompleteSummary();
+      return users;
+    }
+  }
+  throw new IncompleteSummary();
+}
+
+async function loadSummaryDataset(admin: any) {
+  const rows = async (table: string, columns: string) => {
+    const { data, count, error } = await admin.from(table).select(columns, { count: "exact" }).limit(summaryLimit);
+    // A server-side row cap must not silently turn partial data into exact KPIs.
+    if (error || !Array.isArray(data) || count !== data.length || data.length > summaryLimit) throw new IncompleteSummary();
+    return data as Row[];
+  };
+  const [users, rosters, players, matches, participants, results, invitations] = await Promise.all([
+    loadSummaryUsers(admin),
+    rows("rosters", "id, created_at"),
+    rows("players", "roster_id, archived_at, preferred_position, created_at"),
+    rows("matches", "id, roster_id, team_size, status, rating_scale, created_at"),
+    rows("match_participants", "performance_rating"),
+    rows("match_results", "match_id, recorded_at"),
+    rows("roster_invitations", "expires_at, accepted_at, created_at"),
+  ]);
+  return { users, rosters, players, matches, participants, results, invitations };
+}
+
+function dateFilter(value: unknown) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : null;
+}
+
 function period(body: Row) {
-  const preset = string(body.preset) ?? "30d";
+  const preset = body.preset === undefined ? "30d" : string(body.preset);
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
   const end = new Date(today); end.setUTCDate(end.getUTCDate() + 1);
-  const offset = preset === "today" ? 0 : preset === "7d" ? 6 : preset === "30d" ? 29 : preset === "90d" ? 89 : null;
   if (preset === "all") return { preset, from: null, to: null, label: "Histórico" };
-  if (preset === "custom") return { preset, from: string(body.from), to: string(body.to), label: "Rango personalizado" };
-  const start = new Date(today); start.setUTCDate(start.getUTCDate() - (offset ?? 29));
-  return { preset, from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10), label: preset === "today" ? "Hoy" : `Últimos ${(offset ?? 29) + 1} días` };
+  if (preset === "custom") {
+    const from = dateFilter(body.from), to = dateFilter(body.to);
+    return from && to && from < to ? { preset, from, to, label: "Rango personalizado" } : null;
+  }
+  const offset = preset === "today" ? 0 : preset === "7d" ? 6 : preset === "30d" ? 29 : preset === "90d" ? 89 : null;
+  if (offset === null) return null;
+  const start = new Date(today); start.setUTCDate(start.getUTCDate() - offset);
+  return { preset, from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10), label: preset === "today" ? "Hoy" : `Últimos ${offset + 1} días` };
 }
 
-function makeSummary(data: Awaited<ReturnType<typeof loadDataset>>, body: Row) {
-  const range = period(body), now = Date.now();
-  const byRoster = <T extends Row>(rows: T[]) => new Map(data.rosters.map((roster) => [String(roster.id), rows.filter((row) => row.roster_id === roster.id)]));
-  const rosterPlayers = byRoster(data.players), rosterMatches = byRoster(data.matches), rosterInvitations = byRoster(data.invitations);
+function makeSummary(data: Awaited<ReturnType<typeof loadSummaryDataset>>, range: NonNullable<ReturnType<typeof period>>) {
+  const now = Date.now();
   const resultMatchIds = new Set(data.results.map((result) => result.match_id));
   const filtered = (rows: Row[], field = "created_at") => rows.filter((row) => inRange(row[field], range.from, range.to));
-  const userCreated = filtered(data.users, "created_at"), rostersCreated = filtered(data.rosters), playersCreated = filtered(data.players), matchesCreated = filtered(data.matches), invitationsCreated = filtered(data.invitations);
+  const userCreated = filtered(data.users), rostersCreated = filtered(data.rosters), playersCreated = filtered(data.players), matchesCreated = filtered(data.matches), invitationsCreated = filtered(data.invitations);
   const completedCreated = matchesCreated.filter((match) => match.status === "completed");
-  const acceptedCreated = invitationsCreated.filter((invite) => invite.accepted_at);
   const statusCounts = { accepted: 0, pending: 0, expired: 0 };
-  for (const invite of invitationsCreated) statusCounts[statusForInvitation(invite, now) as keyof typeof statusCounts] += 1;
+  for (const invite of invitationsCreated) statusCounts[statusForInvitation(invite, now)] += 1;
   const activePlayers = data.players.filter((player) => !player.archived_at);
-  const seriesDates = unique([
-    ...userCreated.map((row) => day(row.created_at)), ...rostersCreated.map((row) => day(row.created_at)), ...playersCreated.map((row) => day(row.created_at)), ...matchesCreated.map((row) => day(row.created_at)), ...data.matches.filter((row) => row.status === "completed" && inRange(row.updated_at, range.from, range.to)).map((row) => day(row.updated_at)), ...data.invitations.filter((row) => row.accepted_at && inRange(row.accepted_at, range.from, range.to)).map((row) => day(row.accepted_at)),
-  ].filter(Boolean)).sort();
-  const countByDay = (rows: Row[], field: string) => Object.fromEntries(seriesDates.map((date) => [date, rows.filter((row) => day(row[field]) === date).length]));
+  const playerCounts = new Map<unknown, number>();
+  for (const player of activePlayers) playerCounts.set(player.roster_id, (playerCounts.get(player.roster_id) ?? 0) + 1);
+  const rosterDistribution = Array<number>(7).fill(0);
+  for (const roster of data.rosters) rosterDistribution[Math.min(6, playerCounts.get(roster.id) ?? 0)] += 1;
+  const newDay = (date: string) => ({ date, users: 0, rosters: 0, players: 0, matches: 0, completed: 0, invitationsAccepted: 0 });
+  type SeriesKey = Exclude<keyof ReturnType<typeof newDay>, "date">;
+  const series = new Map<string, ReturnType<typeof newDay>>();
+  const addSeries = (rows: Row[], field: string, key: SeriesKey) => {
+    for (const row of rows) {
+      const date = day(row[field]);
+      const entry = series.get(date) ?? newDay(date);
+      entry[key] += 1;
+      series.set(date, entry);
+    }
+  };
+  addSeries(userCreated, "created_at", "users");
+  addSeries(rostersCreated, "created_at", "rosters");
+  addSeries(playersCreated, "created_at", "players");
+  addSeries(matchesCreated, "created_at", "matches");
+  addSeries(filtered(data.results, "recorded_at"), "recorded_at", "completed");
+  addSeries(filtered(data.invitations, "accepted_at"), "accepted_at", "invitationsAccepted");
   const positions = ["goalkeeper", "defender", "midfielder", "forward"];
-  const performance = ["Muy mal", "Mal", "Normal", "Bien", "Muy bien"].map((label, index) => ({ label, value: index - 2, count: data.participants.filter((row) => number(row.performance_rating) === index - 2).length }));
+  const performance = ["Muy mal", "Mal", "Normal", "Bien", "Muy bien"].map((label, index) => ({
+    label, value: index - 2, count: data.participants.filter((row) => row.performance_rating === index - 2).length,
+  }));
   const staleConfirmed = data.matches.filter((match) => match.status === "confirmed" && new Date(String(match.created_at)).getTime() < now - 7 * 86400000).length;
   const playerRosterIds = new Set(data.players.map((player) => player.roster_id));
   const matchRosterIds = new Set(data.matches.map((match) => match.roster_id));
@@ -95,25 +172,26 @@ function makeSummary(data: Awaited<ReturnType<typeof loadDataset>>, body: Row) {
     kpis: {
       registeredUsers: data.users.length, registeredUsersInPeriod: userCreated.length, recentSignIns: data.users.filter((user) => inRange(user.last_sign_in_at, range.from, range.to)).length,
       rosters: data.rosters.length, rostersCreated: rostersCreated.length, activePlayers: activePlayers.length, archivedPlayers: data.players.length - activePlayers.length,
-      playersPerRoster: data.rosters.length ? Number((activePlayers.length / data.rosters.length).toFixed(1)) : 0, matchesCreated: matchesCreated.length,
+      playersPerRoster: data.rosters.length ? Number((activePlayers.length / data.rosters.length).toFixed(1)) : null, matchesCreated: matchesCreated.length,
       confirmedMatches: matchesCreated.filter((match) => match.status === "confirmed").length, completedMatches: completedCreated.length,
       completionRate: matchesCreated.length ? Number((completedCreated.length / matchesCreated.length * 100).toFixed(1)) : null,
       invitationsCreated: invitationsCreated.length, ...statusCounts,
       averageTeamSize: matchesCreated.length ? Number((matchesCreated.reduce((sum, match) => sum + number(match.team_size), 0) / matchesCreated.length).toFixed(1)) : null,
     },
-    series: seriesDates.map((date) => ({ date, users: countByDay(userCreated, "created_at")[date], rosters: countByDay(rostersCreated, "created_at")[date], players: countByDay(playersCreated, "created_at")[date], matches: countByDay(matchesCreated, "created_at")[date], completed: countByDay(data.matches.filter((row) => row.status === "completed"), "updated_at")[date], invitationsAccepted: countByDay(data.invitations.filter((row) => row.accepted_at), "accepted_at")[date] })),
+    series: [...series.values()].sort((a, b) => a.date.localeCompare(b.date)),
     adoption: { registered: data.users.length, rosterActivity: data.rosters.length, rosterWithPlayer: playerRosterIds.size, rosterWithMatch: matchRosterIds.size, rosterWithResult: resultRosterIds.size },
     distributions: {
-      playersPerRoster: [0, 1, 2, 3, 4, 5, 6].map((min) => ({ label: min === 6 ? "6 o más" : String(min), count: data.rosters.filter((roster) => { const count = rosterPlayers.get(String(roster.id))?.filter((player) => !player.archived_at).length ?? 0; return min === 6 ? count >= min : count === min }).length })),
+      playersPerRoster: rosterDistribution.map((count, min) => ({ label: min === 6 ? "6 o más" : String(min), count })),
       positions: positions.map((position) => ({ position, count: activePlayers.filter((player) => player.preferred_position === position).length })), withoutPosition: activePlayers.filter((player) => !player.preferred_position).length,
       ratingScale: [10, 100].map((scale) => ({ scale, count: data.matches.filter((match) => number(match.rating_scale) === scale).length })),
       performance,
       results: { withResult: resultMatchIds.size, withoutResult: data.matches.length - resultMatchIds.size, staleConfirmed },
     },
     definitions: [
-      { kind: "exact", text: "Registros, planteles, jugadores, partidos, resultados e invitaciones se cuentan desde sus tablas persistidas." },
+      { kind: "exact", text: "Fechas en UTC. El tablero combina totales históricos con altas del período elegido. Los resultados diarios se agrupan por su fecha de registro." },
+      { kind: "exact", text: "El estado de partidos e invitaciones es el actual. Los indicadores del período agrupan esos registros por su fecha de creación." },
       { kind: "exact", text: "Último acceso usa last_sign_in_at de Auth cuando está disponible; no equivale a uso activo diario." },
-      { kind: "inferred", text: "El embudo representa actividad persistida del plantel. En un plantel compartido no se atribuye un partido o resultado a una persona concreta." },
+      { kind: "inferred", text: "La actividad se observa por plantel, sin atribuir partidos ni resultados a personas." },
       { kind: "unavailable", text: "No existen eventos para medir aperturas de la app, usuarios activos diarios ni sesiones de producto." },
     ],
   };
@@ -146,6 +224,7 @@ function matchRows(data: Awaited<ReturnType<typeof loadDataset>>) {
 
 export async function handler(req: Request) {
     if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+    if (req.method !== "POST") return json({ message: "Método no permitido." }, 405);
     const authorization = req.headers.get("authorization") ?? "";
     if (!authorization.startsWith("Bearer ")) return json({ message: "Iniciá sesión para acceder a esta sección." }, 401);
     const url = Deno.env.get("SUPABASE_URL")!;
@@ -158,7 +237,8 @@ export async function handler(req: Request) {
     const ctx = { userClaims: { id: user.id }, supabaseAdmin: createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
       db: { schema: "fulbo_parejo" }, auth: { persistSession: false, autoRefreshToken: false },
     }) };
-    const body = (await req.json().catch(() => ({}))) as Row;
+    const payload: unknown = await req.json().catch(() => null);
+    const body = payload && typeof payload === "object" && !Array.isArray(payload) ? payload as Row : {};
     const action = string(body.action) as Action | null;
     if (!action) return json({ message: "Solicitud administrativa inválida." }, 400);
     const { data: adminRole, error: roleError } = await ctx.supabaseAdmin.from("admin_users").select("role").eq("user_id", ctx.userClaims.id).eq("role", "superadmin").maybeSingle();
@@ -166,8 +246,12 @@ export async function handler(req: Request) {
     if (!adminRole) return json({ message: "No tenés permiso para acceder a esta sección." }, 403);
     if (action === "access") return json({ isAdmin: true, role: "superadmin" });
     try {
+      if (action === "summary") {
+        const range = period(body);
+        if (!range) return json({ message: "Período administrativo inválido." }, 400);
+        return json(makeSummary(await loadSummaryDataset(ctx.supabaseAdmin), range));
+      }
       const data = await loadDataset(ctx.supabaseAdmin);
-      if (action === "summary") return json(makeSummary(data, body));
       const page = Math.max(1, Math.floor(number(body.page) || 1)), pageSize = Math.min(50, Math.max(10, Math.floor(number(body.pageSize) || 20))), query = (string(body.query) ?? "").trim().toLowerCase();
       if (action === "users") {
         const rows = userRows(data).filter((row) => !query || [row.email, row.name].some((value) => value?.toLowerCase().includes(query))).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
@@ -202,7 +286,7 @@ export async function handler(req: Request) {
       }
       return json({ message: "Consulta administrativa desconocida." }, 400);
     } catch (exception) {
-      console.error("admin-metrics failed", action, exception instanceof Error ? exception.message : "unknown");
+      if (exception instanceof IncompleteSummary) return json({ message: "Resumen administrativo no disponible." }, 503);
       return json({ message: "No se pudieron cargar los datos administrativos. Intentá de nuevo." }, 500);
     }
 }

@@ -16,6 +16,7 @@ import { formatMatchShareText, formatMatchShareTitle, formatSharedPlayerName, fo
 import { acceptRosterInvitation, createPlayer, createRoster, createRosterInvitation, findExistingRosterId, getRosterRole, listRosterAccess, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, loadProposalCatalog, manageMatchHistory, recordMatch, renameRoster, resetPlayerLearning, removeRosterAccess, setArchived, transferRosterOwnership, updatePlayer, updateRosterAccessRole, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
 import { authErrorMessage } from './lib/authCallback'
 import { isTransientError, retry } from './lib/retry'
+import { adminHash } from './admin/metrics'
 import { browserStorage, clearPendingInvite, loadRosterForRole, readInviteToken, rememberPendingInvite, resolveStartupRoster, type StartupDeps, type StartupRoster } from './lib/rosterStartup'
 import { canInviteRole, canManageRosterAccess, generateWhatsAppInvitation, runOnce, type RosterAccessEntry, type RosterRole } from './lib/rosterAccess'
 import GuestMatchTab from './views/GuestMatchTab'
@@ -31,6 +32,7 @@ const HistoryTab = lazy(() => import('./views/HistoryTab'))
 const PlayerDetail = lazy(() => import('./views/PlayerDetail'))
 const PlayerChemistryPanel = lazy(() => import('./views/PlayerChemistryPanel'))
 const LandingPage = lazy(() => import('./views/LandingPage'))
+const AdminPage = lazy(() => import('./views/AdminPage'))
 
 type Tab = 'squad' | 'match' | 'history'
 type ThemePreference = 'system' | 'light' | 'dark'
@@ -319,6 +321,8 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
   const [userId, setUserId] = useState<string | null>(null)
   const actor = useRef<string | null>(null)
   const isAccountCurrent = useCallback(() => userId !== null && actor.current === userId, [userId])
+  const [adminRoute, setAdminRoute] = useState(() => adminHash(window.location.hash))
+  const [adminAccess, setAdminAccess] = useState<{ userId: string; allowed: boolean } | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
   useEffect(() => {
@@ -338,6 +342,22 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
     if (themePreference === 'system') media.addEventListener('change', applyTheme)
     return () => media.removeEventListener('change', applyTheme)
   }, [themePreference])
+
+  useEffect(() => {
+    const sync = () => setAdminRoute(adminHash(window.location.hash))
+    window.addEventListener('hashchange', sync)
+    sync()
+    return () => window.removeEventListener('hashchange', sync)
+  }, [])
+
+  useEffect(() => {
+    if (!userId) { setAdminAccess(null); return }
+    let active = true
+    void import('./admin/api').then(({ isAdmin }) => isAdmin()).then((allowed) => {
+      if (active && actor.current === userId) setAdminAccess({ userId, allowed })
+    }).catch(() => { if (active && actor.current === userId) setAdminAccess({ userId, allowed: false }) })
+    return () => { active = false }
+  }, [userId])
 
   const changeThemePreference = (preference: ThemePreference) => {
     try {
@@ -381,10 +401,18 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
 
   if (!sessionReady) return <main className="app-shell"><header className="topbar"><h1>Fulbo<em>Parejo</em></h1><ThemeSelector preference={themePreference} onChange={changeThemePreference} /></header><section className="panel"><h2>Cargando tu vestuario…</h2></section></main>
   if (!userId) return <main className="landing-shell">{message && <NoticeToast message={message} onClose={() => setMessage(null)} />}<Suspense fallback={<TabLoader label="Armando la portada…" />}><LandingPage onLogin={() => void login()} themeControl={<ThemeSelector preference={themePreference} onChange={changeThemePreference} />} /></Suspense></main>
-  return <AuthenticatedApp key={userId} userId={userId} themePreference={themePreference} changeThemePreference={changeThemePreference} planGuestMatch={planGuestMatch} onFirstRosterSaved={onFirstRosterSaved} isAccountCurrent={isAccountCurrent} />
+  const canOpenAdmin = adminAccess?.userId === userId && adminAccess.allowed
+  if (adminRoute) {
+    const exit = () => { window.location.hash = '' }
+    if (adminAccess?.userId !== userId) return <main className="app-shell"><TabLoader label="Verificando acceso…" /></main>
+    if (!canOpenAdmin) return <main className="app-shell"><section className="panel"><p role="alert">No tenés permiso para acceder a esta sección.</p><button type="button" onClick={exit}>Volver</button></section></main>
+    return <Suspense fallback={<main className="app-shell"><TabLoader label="Abriendo administración…" /></main>}><AdminPage key={userId} onExit={exit} /></Suspense>
+  }
+  return <AuthenticatedApp key={userId} userId={userId} themePreference={themePreference} changeThemePreference={changeThemePreference} planGuestMatch={planGuestMatch} onFirstRosterSaved={onFirstRosterSaved} isAccountCurrent={isAccountCurrent} canOpenAdmin={canOpenAdmin} />
 }
 
-function AuthenticatedApp({ userId, themePreference, changeThemePreference, planGuestMatch, onFirstRosterSaved, isAccountCurrent }: {
+function AuthenticatedApp({ userId, themePreference, changeThemePreference, planGuestMatch, onFirstRosterSaved, isAccountCurrent, canOpenAdmin }: {
+  canOpenAdmin: boolean
   onFirstRosterSaved?: () => void
   isAccountCurrent: () => boolean
   planGuestMatch: AppGuestMatchPlanner
@@ -512,7 +540,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
           if (live) setMessage(error instanceof Error ? error.message : 'No se pudo aceptar la invitación.')
           startup = await resolveStartupRoster(null, deps)
         } finally {
-          if (token && live && isAccountCurrent()) { clearPendingInvite(browserStorage()); window.history.replaceState({}, '', window.location.pathname) }
+          if (token && live && isAccountCurrent()) { clearPendingInvite(browserStorage()); window.history.replaceState({}, '', window.location.pathname + window.location.hash) }
         }
         if (live && isAccountCurrent()) {
           activeRoster.current = startup.rosterId
@@ -959,7 +987,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
 
   return <main className="app-shell">
     {message && <NoticeToast message={message} onClose={() => setMessage(null)} />}
-    <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && (rosterRole === 'owner' || rosters.length > 1) ? <RosterSwitcher key={JSON.stringify([rosterId, rosterRole])} currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading || rosterSaving || inviting || Boolean(actionUserId)} onSelect={requestRosterSelect} onCreate={rosterRole === 'owner' ? saveNewRoster : undefined} onRename={rosterRole === 'owner' ? saveRosterName : undefined} /> : null}</div><div className="header-actions">{installPrompt.canOpen && <InstallAppButton onOpen={installPrompt.openManually} />}{manager && <SystemHelpButton onOpen={() => setRatingInfoOpen(true)} />}<ThemeSelector preference={themePreference} onChange={changeThemePreference} />{manager && <button ref={accessButton} type="button" className="invite-button" aria-label="Acceso al plantel" title="Acceso al plantel" aria-haspopup="dialog" disabled={saving} onClick={() => { setAccessLoading(true); setAccessOpen(true) }}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving || inviting || Boolean(actionUserId)} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
+    <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && (rosterRole === 'owner' || rosters.length > 1) ? <RosterSwitcher key={JSON.stringify([rosterId, rosterRole])} currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading || rosterSaving || inviting || Boolean(actionUserId)} onSelect={requestRosterSelect} onCreate={rosterRole === 'owner' ? saveNewRoster : undefined} onRename={rosterRole === 'owner' ? saveRosterName : undefined} /> : null}</div><div className="header-actions">{canOpenAdmin && <a className="admin-dashboard-link" href="#/admin" aria-label="Abrir tablero de administración" title="Tablero de administración"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></svg></a>}{installPrompt.canOpen && <InstallAppButton onOpen={installPrompt.openManually} />}{manager && <SystemHelpButton onOpen={() => setRatingInfoOpen(true)} />}<ThemeSelector preference={themePreference} onChange={changeThemePreference} />{manager && <button ref={accessButton} type="button" className="invite-button" aria-label="Acceso al plantel" title="Acceso al plantel" aria-haspopup="dialog" disabled={saving} onClick={() => { setAccessLoading(true); setAccessOpen(true) }}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving || inviting || Boolean(actionUserId)} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
     {installPrompt.open && <InstallPrompt onDismiss={installPrompt.dismiss} />}
     {rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> :
       rosterRole === 'player' && rosterId ? <GuestMatchTab key={rosterId} rosterId={rosterId} catalog={proposalCatalog} /> :

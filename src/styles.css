@@ -320,3 +320,51 @@ html[data-theme='dark'] .roster-access-person small { color: #aebdaf; }
 .roster-lifecycle-actions { grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr)); }
 .roster-native-dialog button, .roster-name-dialog input { min-height: 44px; }
 .roster-native-dialog :focus-visible, .roster-name-dialog :focus-visible { outline: 3px solid #f2b13f; outline-offset: 3px; }
+
+/* Administrative dashboard: aggregate data only, with the same controls and theme as the app. */
+.admin-dashboard-link { display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid #c9c2a5; border-radius: 9px; background: #fffbed; color: #526857; }
+.admin-dashboard-link svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.admin-page { width: min(100%, 1120px); margin: 0 auto; padding: clamp(16px, 3vw, 32px); display: grid; gap: 18px; }
+.admin-header, .admin-filters, .admin-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.admin-header { justify-content: space-between; }
+.admin-header h1, .admin-page h2, .admin-page h3, .admin-kpi p, .admin-signal p { margin: 0; }
+.admin-page button, .admin-page input, .admin-page select { min-height: 44px; max-width: 100%; padding: 8px 12px; border: 1px solid #9a9b80; border-radius: 9px; background: #fffbed; color: #24382b; font: inherit; }
+.admin-page button { font-weight: 700; }
+.admin-page button[aria-pressed='true'] { background: #31543a; color: #fffbed; }
+.admin-page :focus-visible, .admin-dashboard-link:focus-visible { outline: 3px solid #ad6900; outline-offset: 3px; }
+.admin-filters label { display: grid; gap: 4px; font-weight: 700; }
+.admin-executive-overview, .admin-secondary-metrics, .admin-kpis, .admin-primary-kpis, .admin-executive-grid, .admin-grid, .admin-signals, .admin-definitions { display: grid; gap: 12px; }
+.admin-executive-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.admin-primary-kpis, .admin-kpis, .admin-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); }
+.admin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.admin-kpi, .admin-signal, .admin-signals, .admin-definition { padding: 14px; border: 1px solid #c9c2a5; border-radius: 12px; background: #fffbed; }
+.admin-kpi { display: grid; align-content: start; gap: 4px; }
+.admin-kpi.priority { border-top: 4px solid #708c5e; }
+.admin-kpi strong { font-size: clamp(1.45rem, 3vw, 2rem); }
+.admin-kpi small, .admin-signal small { color: #546354; }
+.admin-signal { display: flex; justify-content: space-between; gap: 8px; }
+.admin-signal.attention { border-inline-start: 4px solid #b77935; }
+.admin-definition { margin: 0; }
+.admin-definition strong { margin-inline-end: 8px; }
+.admin-legend, .admin-compact-list { list-style: none; margin: 0; padding: 0; }
+.admin-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-block: 12px; }
+.admin-legend li, .admin-compact-list li { display: flex; align-items: center; gap: 8px; }
+.admin-compact-list li { padding-block: 6px; }
+.admin-compact-list b { margin-inline-start: auto; }
+.admin-legend i { width: 12px; height: 12px; border-radius: 50%; background: var(--admin-series); }
+.admin-chart svg { width: 100%; height: clamp(110px, 28vw, 220px); }
+.admin-line { stroke: var(--admin-series); stroke-width: 2; vector-effect: non-scaling-stroke; fill: none; }
+.admin-series-point { fill: var(--admin-series); }
+.admin-page .line-0 { --admin-series: #36805d; }
+.admin-page .line-1 { --admin-series: #376fbc; }
+.admin-page .line-2 { --admin-series: #ad6900; }
+.admin-page .line-3 { --admin-series: #a74d80; }
+.admin-page .line-4 { --admin-series: #7461b8; }
+.admin-page .line-5 { --admin-series: #b84d47; }
+html[data-theme='dark'] :is(.admin-dashboard-link, .admin-page button, .admin-page input, .admin-page select, .admin-kpi, .admin-signal, .admin-signals, .admin-definition) { color: #edf4ed; border-color: #3c5142; background: #1b2a20; }
+html[data-theme='dark'] .admin-page button[aria-pressed='true'] { background: #d9eeb9; color: #152019; }
+html[data-theme='dark'] :is(.admin-kpi small, .admin-signal small) { color: #b8c8ba; }
+html[data-theme='dark'] :is(.admin-page :focus-visible, .admin-dashboard-link:focus-visible) { outline-color: #f2b13f; }
+@media (max-width: 680px) {
+  .admin-executive-grid, .admin-grid { grid-template-columns: minmax(0, 1fr); }
+}
