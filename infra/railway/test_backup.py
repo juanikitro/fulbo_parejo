@@ -12,7 +12,7 @@ from unittest.mock import call, Mock, patch
 
 import backup
 import restore
-from test_restore import BASE, ELO_SNAPSHOT, GUEST_RESULTS, MIGRATED, MIGRATED_RLS, PLAYER_ACCOUNTS, RATING_STATE, toc
+from test_restore import BASE, ELO_SNAPSHOT, GUEST_RESULTS, MIGRATED, MIGRATED_RLS, PLAYER_ACCOUNTS, PUSH, RATING_STATE, toc
 
 
 PRIVATE_HOST = "postgres.railway.internal"
@@ -217,6 +217,13 @@ class BackupTests(unittest.TestCase):
     def test_archive_with_player_accounts_is_uploaded_and_retained(self):
         self.timeline_statuses = iter((b"t\n", b"t\n"))
         self.toc = toc(BASE + MIGRATED + MIGRATED_RLS + ELO_SNAPSHOT + GUEST_RESULTS + RATING_STATE + PLAYER_ACCOUNTS)
+        self.run_backup()
+        self.assertIn("ENCRYPTED_BACKUP_ROUNDTRIP_OK", self.output.getvalue())
+        self.s3.put_object.assert_called_once()
+
+    def test_archive_with_push_tables_is_uploaded_and_retained(self):
+        self.timeline_statuses = iter((b"t\n", b"t\n"))
+        self.toc = toc(BASE + MIGRATED + MIGRATED_RLS + ELO_SNAPSHOT + GUEST_RESULTS + RATING_STATE + PLAYER_ACCOUNTS + PUSH)
         self.run_backup()
         self.assertIn("ENCRYPTED_BACKUP_ROUNDTRIP_OK", self.output.getvalue())
         self.s3.put_object.assert_called_once()
