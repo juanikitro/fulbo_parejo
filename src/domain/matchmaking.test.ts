@@ -126,6 +126,12 @@ describe('createMatchProposal', () => {
     expect(findComparableSwap(makePlayer('forward-7', 7, 'DC'), [makePlayer('forward-9', 9, 'DC')])).toBeUndefined()
   })
 
+  it('scales the swap tolerance to a 100-point rating roster', () => {
+    const selected = makePlayer('bates', 53.28, 'MC')
+    expect(findComparableSwap(selected, [makePlayer('far', 70.07, 'MC'), makePlayer('morry', 49.12, 'MC')])?.id).toBe('morry')
+    expect(findComparableSwap(selected, [makePlayer('far', 70.07, 'MC'), makePlayer('weak', 35, 'MC')])).toBeUndefined()
+  })
+
   it('prefers a primary match, then secondary compatibility over a different primary position', () => {
     const selected = makePlayer('back', 7, 'DFC')
     const primary = makePlayer('primary', 7.5, 'DFC')

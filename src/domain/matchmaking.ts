@@ -2,6 +2,7 @@ import { isGoalkeeper, operationalRating, positionLine, type MatchProposal, type
 import { assignLineups, medianRating, primaryKeeperRating, standInIndex, standInKeeperRating } from './lineup'
 import { pairChemistry, type PairChemistry } from './chemistry'
 import { noTeamAssignments, validateTeamAssignments, type TeamAssignments } from './teamAssignments'
+import { inferRatingScale } from './elo'
 
 const GOALKEEPER_COMPENSATION = 0.4
 const CHEMISTRY_WEIGHT = 0.08
@@ -148,13 +149,17 @@ const splitEven = <T extends Candidate>(players: T[], chemistry: PairChemistry, 
 
 const asTeam = (name: string, players: Player[]): Team => ({ name, players, operationalRating: total(players) })
 
+// A comparable swap may differ by at most 15% of the roster's rating scale (1.5 on 10 points, 15 on 100).
+const SWAP_TOLERANCE_SHARE = 0.15
+
 export function findComparableSwap(player: Player, opponents: Player[], assignments: TeamAssignments = noTeamAssignments) {
   if (assignments.has(player.id)) return undefined
+  const tolerance = inferRatingScale([player, ...opponents]) * SWAP_TOLERANCE_SHARE
   const available = assignments.size ? opponents.filter((candidate) => !assignments.has(candidate.id)) : opponents
   const samePosition = available.filter((candidate) => candidate.preferredPosition === player.preferredPosition)
   const distance = (candidate: Player) => Math.abs(operationalRating(candidate) - operationalRating(player))
   const sameGoalkeeperStatus = available.filter((candidate) => isGoalkeeper(candidate.preferredPosition) === isGoalkeeper(player.preferredPosition))
-  const exactSecondary = sameGoalkeeperStatus.filter((candidate) => distance(candidate) <= 1.5 && (
+  const exactSecondary = sameGoalkeeperStatus.filter((candidate) => distance(candidate) <= tolerance && (
     (player.preferredPosition && candidate.secondaryPosition === player.preferredPosition) ||
     (player.secondaryPosition && [candidate.preferredPosition, candidate.secondaryPosition].includes(player.secondaryPosition))))
   const sameLine = player.preferredPosition && !isGoalkeeper(player.preferredPosition)
@@ -162,7 +167,7 @@ export function findComparableSwap(player: Player, opponents: Player[], assignme
     : []
   const compatible = [samePosition, exactSecondary, sameLine, sameGoalkeeperStatus].find((matches) => matches.length) ?? []
   const candidate = [...compatible].sort((one, two) => distance(one) - distance(two))[0]
-  return candidate && distance(candidate) <= 1.5 ? candidate : undefined
+  return candidate && distance(candidate) <= tolerance ? candidate : undefined
 }
 
 function chooseTeams<T extends Candidate>(active: T[], chemistry: PairChemistry, usePositions: boolean, assignments: TeamAssignments, lineups: LineupLookup) {
