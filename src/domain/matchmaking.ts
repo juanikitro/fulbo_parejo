@@ -1,11 +1,9 @@
-import { isGoalkeeper, operationalRating, positionLine, positions, type MatchProposal, type Player, type Position, type PositionLine, type Team } from './types'
+import { isGoalkeeper, operationalRating, positionLine, type MatchProposal, type Player, type Team } from './types'
+import { assignLineups, medianRating, primaryKeeperRating, standInIndex, standInKeeperRating } from './lineup'
 import { pairChemistry, type PairChemistry } from './chemistry'
 import { noTeamAssignments, validateTeamAssignments, type TeamAssignments } from './teamAssignments'
 
 const GOALKEEPER_COMPENSATION = 0.4
-const LINE_POSITION_PENALTY = 0.16
-const EXACT_POSITION_PENALTY = 0.08
-const SECONDARY_POSITION_WEIGHT = 0.5
 const CHEMISTRY_WEIGHT = 0.08
 const DEFAULT_GUEST_WEIGHT = 6
 
@@ -24,27 +22,36 @@ const rosterCandidate = (player: Player) => ({
 const candidateTotal = (players: Candidate[]) => players.reduce((sum, player) => sum + player.rating, 0)
 const isPrimaryKeeper = (player: Candidate) => isGoalkeeper(player.preferredPosition)
 const coversGoalkeeper = (player: Candidate) => isPrimaryKeeper(player) || isGoalkeeper(player.secondaryPosition)
-type KeeperTargets = { covered: number; primary: number }
-const coverage = <T>(primary: T | undefined, secondary: T | undefined, target: T) =>
-  primary === target ? 1 : secondary === target ? SECONDARY_POSITION_WEIGHT : 0
-const lineCoverage = ({ preferredPosition, secondaryPosition }: Candidate, line: PositionLine) =>
-  coverage(preferredPosition && positionLine[preferredPosition], secondaryPosition && positionLine[secondaryPosition], line)
-const exactCoverage = ({ preferredPosition, secondaryPosition }: Candidate, position: Position) =>
-  coverage(preferredPosition, secondaryPosition, position)
+type LineupSummary = {
+  penalty: number
+  standIns: readonly [Candidate | undefined, Candidate | undefined]
+  keeperRatings: readonly [number | undefined, number | undefined]
+}
+type LineupLookup = (one: Candidate[], two: Candidate[]) => LineupSummary
+type ScoreContext = { covered: number; primary: number; median: number; lineups: LineupLookup }
 
-const positionPenalty = (one: Candidate[], two: Candidate[]) => {
-  const linePenalty = ['defence', 'midfield', 'attack'] as const
-  const byLine = linePenalty.reduce((penalty, line) => {
-    const oneCount = one.reduce((count, player) => count + lineCoverage(player, line), 0)
-    const twoCount = two.reduce((count, player) => count + lineCoverage(player, line), 0)
-    return penalty + Math.abs(oneCount - twoCount) * LINE_POSITION_PENALTY
-  }, 0)
-  const byPosition = positions.filter((position) => !isGoalkeeper(position)).reduce((penalty, position) => {
-    const oneCount = one.reduce((count, player) => count + exactCoverage(player, position), 0)
-    const twoCount = two.reduce((count, player) => count + exactCoverage(player, position), 0)
-    return penalty + Math.abs(oneCount - twoCount) * EXACT_POSITION_PENALTY
-  }, 0)
-  return byLine + byPosition
+// Lineups depend only on who is in each team, so the split search reuses them across swaps and runs.
+const lineupCache = (): LineupLookup => {
+  const ids = new Map<Candidate, number>()
+  const entries = new Map<string, LineupSummary>()
+  const key = (team: Candidate[]) => team.map((player) => {
+    if (!ids.has(player)) ids.set(player, ids.size)
+    return ids.get(player)!
+  }).sort((a, b) => a - b).join(',')
+  return (one, two) => {
+    const entryKey = `${key(one)}|${key(two)}`
+    const cached = entries.get(entryKey)
+    if (cached) return cached
+    const { lineups, penalty } = assignLineups(one, two)
+    const standIn = (team: Candidate[], side: 0 | 1) => team[standInIndex(lineups[side])]
+    const summary: LineupSummary = {
+      penalty,
+      standIns: [standIn(one, 0), standIn(two, 1)],
+      keeperRatings: [primaryKeeperRating(one, lineups[0]), primaryKeeperRating(two, lineups[1])],
+    }
+    entries.set(entryKey, summary)
+    return summary
+  }
 }
 
 const adjustedStrength = (players: Candidate[]) =>
@@ -56,24 +63,30 @@ const teamChemistry = (players: Candidate[], chemistry: PairChemistry) => player
     teammate.rosterId === undefined ? pairs : pairs + pairChemistry(chemistry, rosterId, teammate.rosterId), 0)
 }, 0)
 
-const score = (one: Candidate[], two: Candidate[], targets: KeeperTargets, chemistry: PairChemistry, usePositions: boolean) => {
+const score = (one: Candidate[], two: Candidate[], context: ScoreContext, chemistry: PairChemistry, usePositions: boolean) => {
   const oneCovered = one.some(coversGoalkeeper)
   const twoCovered = two.some(coversGoalkeeper)
-  const missingCoverage = targets.covered - Number(oneCovered) - Number(twoCovered)
-  const missingPrimary = targets.primary - Number(one.some(isPrimaryKeeper)) - Number(two.some(isPrimaryKeeper))
+  const missingCoverage = context.covered - Number(oneCovered) - Number(twoCovered)
+  const missingPrimary = context.primary - Number(one.some(isPrimaryKeeper)) - Number(two.some(isPrimaryKeeper))
   const goalkeeperPenalty = (missingCoverage + missingPrimary) * 100
-  const strengthGap = Math.abs(candidateTotal(one) - (oneCovered ? 0 : GOALKEEPER_COMPENSATION) -
-    (candidateTotal(two) - (twoCovered ? 0 : GOALKEEPER_COMPENSATION)))
-  return strengthGap + (usePositions ? positionPenalty(one, two) : 0) + goalkeeperPenalty - (teamChemistry(one, chemistry) + teamChemistry(two, chemistry)) * CHEMISTRY_WEIGHT
+  const { penalty, standIns, keeperRatings } = context.lineups(one, two)
+  // A stand-in keeper counts as a keeper (see standInKeeperRating), not with his field rating.
+  const strength = (team: Candidate[], side: 0 | 1, covered: boolean) => {
+    const standIn = standIns[side]
+    const keeperAdjustment = standIn ? standInKeeperRating(keeperRatings[1 - side], context.median) - standIn.rating : 0
+    return candidateTotal(team) + keeperAdjustment - (covered ? 0 : GOALKEEPER_COMPENSATION)
+  }
+  const strengthGap = Math.abs(strength(one, 0, oneCovered) - strength(two, 1, twoCovered))
+  return strengthGap + (usePositions ? penalty : 0) + goalkeeperPenalty - (teamChemistry(one, chemistry) + teamChemistry(two, chemistry)) * CHEMISTRY_WEIGHT
 }
 
-const splitEven = <T extends Candidate>(players: T[], chemistry: PairChemistry, usePositions: boolean, assignments: TeamAssignments) => {
+const splitEven = <T extends Candidate>(players: T[], chemistry: PairChemistry, usePositions: boolean, assignments: TeamAssignments, lineups: LineupLookup) => {
   const targetSize = players.length / 2
   const remaining = [...players].sort((a, b) => b.rating - a.rating)
   const one: T[] = []
   const two: T[] = []
   const goalkeepers = remaining.filter(coversGoalkeeper).sort((a, b) => Number(isPrimaryKeeper(b)) - Number(isPrimaryKeeper(a)))
-  const targets = { covered: Math.min(2, goalkeepers.length), primary: Math.min(2, goalkeepers.filter(isPrimaryKeeper).length) }
+  const targets = { covered: Math.min(2, goalkeepers.length), primary: Math.min(2, goalkeepers.filter(isPrimaryKeeper).length), median: medianRating(players.map(({ rating }) => rating)), lineups }
 
   if (assignments.size) {
     for (const player of players) {
@@ -152,14 +165,14 @@ export function findComparableSwap(player: Player, opponents: Player[], assignme
   return candidate && distance(candidate) <= 1.5 ? candidate : undefined
 }
 
-function chooseTeams<T extends Candidate>(active: T[], chemistry: PairChemistry, usePositions = true, assignments: TeamAssignments = noTeamAssignments) {
+function chooseTeams<T extends Candidate>(active: T[], chemistry: PairChemistry, usePositions: boolean, assignments: TeamAssignments, lineups: LineupLookup) {
   if (active.length < 2) throw new Error('Se necesitan al menos dos convocados para armar equipos.')
 
   const candidates = active.length % 2 === 0 ? [{ selected: active, unassigned: undefined }] : active.filter((player) => !player.rosterId || !assignments.has(player.rosterId)).map((unassigned) => ({ selected: active.filter((player) => player !== unassigned), unassigned }))
   let best: { one: T[]; two: T[]; unassigned?: T; score: number } | undefined
 
   for (const candidate of candidates) {
-    const split = splitEven(candidate.selected, chemistry, usePositions, assignments)
+    const split = splitEven(candidate.selected, chemistry, usePositions, assignments, lineups)
     if (!best || split.score < best.score) best = { ...split, unassigned: candidate.unassigned }
   }
 
@@ -178,7 +191,8 @@ export const matchArrangementKey = ({ teamOne, teamTwo, unassigned }: MatchPropo
 export function createMatchProposal(players: Player[], chemistry: PairChemistry = new Map(), sufficientChemistry?: PairChemistry, assignments: TeamAssignments = noTeamAssignments): MatchProposal {
   const active = players.filter((player) => !player.archived).map(rosterCandidate)
   if (assignments.size) validateTeamAssignments(active.map(({ value }) => value), assignments)
-  const best = chooseTeams(active, chemistry, true, assignments)
+  const lineups = lineupCache()
+  const best = chooseTeams(active, chemistry, true, assignments, lineups)
   const choiceKey = ({ one, two, unassigned }: typeof best) =>
     arrangementKey(one.map(({ value }) => value), two.map(({ value }) => value), unassigned?.value)
   const optimizationEvidence = sufficientChemistry === undefined ? undefined : (() => {
@@ -187,10 +201,10 @@ export function createMatchProposal(players: Player[], chemistry: PairChemistry 
       arrangementKey: key,
       positionChangedArrangement: active.some(({ preferredPosition, secondaryPosition }) =>
         [preferredPosition, secondaryPosition].some((p) => p && !isGoalkeeper(p))) &&
-        choiceKey(chooseTeams(active, chemistry, false, assignments)) !== key,
+        choiceKey(chooseTeams(active, chemistry, false, assignments, lineups)) !== key,
       chemistryChangedArrangement: sufficientChemistry.size > 0 &&
-        choiceKey(chooseTeams(active, new Map(), true, assignments)) !== key &&
-        choiceKey(chooseTeams(active, sufficientChemistry, true, assignments)) === key,
+        choiceKey(chooseTeams(active, new Map(), true, assignments, lineups)) !== key &&
+        choiceKey(chooseTeams(active, sufficientChemistry, true, assignments, lineups)) === key,
     }
   })()
   const teamOne = asTeam('Equipo Claro', best.one.map(({ value }) => value))
@@ -201,7 +215,7 @@ export function createMatchProposal(players: Player[], chemistry: PairChemistry 
     unassigned: best.unassigned?.value,
     balanceGap: Math.abs(teamOne.operationalRating - teamTwo.operationalRating),
     goalkeeperCompensation: GOALKEEPER_COMPENSATION,
-    positionPenalty: positionPenalty(best.one, best.two),
+    positionPenalty: lineups(best.one, best.two).penalty,
     ...(optimizationEvidence ? { optimizationEvidence } : {}),
   }
 }
@@ -223,7 +237,7 @@ export function createParticipantProposal(participants: readonly MatchParticipan
     return [{ rating: Number.isFinite(weight) ? weight : DEFAULT_GUEST_WEIGHT, identity: { kind: 'guest', id: participant.id } }]
   })
   if (assignments.size) validateTeamAssignments(active.filter(({ rosterId }) => rosterId !== undefined).map(({ identity }) => identity), assignments, active.length)
-  const best = chooseTeams(active, chemistry, true, assignments)
+  const best = chooseTeams(active, chemistry, true, assignments, lineupCache())
   return {
     teamOne: best.one.map(({ identity }) => identity),
     teamTwo: best.two.map(({ identity }) => identity),

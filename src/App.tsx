@@ -5,6 +5,7 @@ import { performanceLevels, type PerformanceRating, type RecordedResult } from '
 import { buildSubstitutionDraft, type SubstitutionSlot } from './domain/historySubstitutions'
 import { parseInitialRating, requestedBaseRating } from './domain/initialRating'
 import { createMatchProposal, findComparableSwap } from './domain/matchmaking'
+import { assignLineups } from './domain/lineup'
 import { planGuestMatch as defaultGuestMatchPlanner, projectDraftShare } from './domain/matchFlow'
 import { addMatchGuest, canRecordMatchProposal, createGuestMatchProposal, type GuestMatchPlanner, type GuestMatchProposal, type MatchGuest } from './domain/matchGuests'
 import { describeMatchProposal } from './domain/matchmakingExplanation'
@@ -201,21 +202,35 @@ const pitchLayout: Record<Position, { left: number; top: number }> = {
   EI: { left: 18, top: 24 }, DC: { left: 50, top: 24 }, ED: { left: 82, top: 24 },
 }
 
-type PitchPlayer = Pick<Player, 'id' | 'name' | 'icon' | 'color' | 'preferredPosition'> & { kind?: 'guest' | 'roster' }
+type PitchPlayer = Pick<Player, 'id' | 'name' | 'icon' | 'color' | 'preferredPosition'> & { secondaryPosition?: Position; kind?: 'guest' | 'roster' }
 type PitchTeam = { name: string; players: readonly PitchPlayer[]; operationalRating?: number }
+type PitchSpot = PitchPlayer & { position?: Position; secondary: boolean }
 
-function pitchCoordinates(player: PitchPlayer, players: PitchPlayer[]) {
-  const layout = player.preferredPosition ? pitchLayout[player.preferredPosition] : { left: 50, top: 50 }
-  const matching = players.filter((entry) => entry.preferredPosition === player.preferredPosition)
+// Places each player in the role the matcher fields: primary position, or secondary when it evens the match.
+function pitchLineup(team: PitchTeam, opponent: PitchTeam): PitchSpot[] {
+  const members = ({ players }: PitchTeam) => players.map((player) =>
+    ({ ...player, rating: 'baseRating' in player ? operationalRating(player as Player) : undefined }))
+  const { lineups: [lineup] } = assignLineups(members(team), members(opponent))
+  return team.players.map((player, index) => ({ ...player, position: lineup[index]?.position, secondary: lineup[index]?.source === 'secondary' }))
+    .sort((a, b) => Number(isGoalkeeper(b.position)) - Number(isGoalkeeper(a.position)))
+}
+
+const pitchLabel = (player: PitchSpot) =>
+  player.secondary && player.position ? `${formatSharedPlayerName(player)} (${player.position})` : formatSharedPlayerName(player)
+
+function pitchCoordinates(player: PitchSpot, players: PitchSpot[]) {
+  const layout = player.position ? pitchLayout[player.position] : { left: 50, top: 50 }
+  const matching = players.filter((entry) => entry.position === player.position)
   const offset = (matching.findIndex((entry) => entry.id === player.id) - (matching.length - 1) / 2) * 14
   return { left: Math.min(90, Math.max(10, layout.left + offset)), top: layout.top }
 }
 
-function Pitch({ team }: { team: PitchTeam }) {
-  const players = [...team.players].sort((a, b) => Number(isGoalkeeper(b.preferredPosition)) - Number(isGoalkeeper(a.preferredPosition)))
+function Pitch({ team, opponent }: { team: PitchTeam; opponent: PitchTeam }) {
+  const players = pitchLineup(team, opponent)
   return <div className="pitch" aria-label={`Cancha ${team.name}`}><span className="centre-circle" />{players.map((player) => {
     const coordinate = pitchCoordinates(player, players)
-    return <div className="pitch-player" key={player.id} style={{ left: `${coordinate.left}%`, top: `${coordinate.top}%` }} title={formatSharedPlayerName(player)}><span aria-hidden="true" style={{ backgroundColor: player.color }}>{player.icon}</span><small>{formatSharedPlayerName(player)}</small></div>
+    const label = pitchLabel(player)
+    return <div className={player.secondary ? 'pitch-player secondary-role' : 'pitch-player'} key={player.id} style={{ left: `${coordinate.left}%`, top: `${coordinate.top}%` }} title={player.secondary ? `${label}: posición secundaria` : label}><span aria-hidden="true" style={{ backgroundColor: player.color }}>{player.icon}</span><small>{label}</small></div>
   })}</div>
 }
 
@@ -244,20 +259,20 @@ async function shareMatch(teamOne: PitchTeam, teamTwo: PitchTeam, options: {
   context.fillStyle = '#ef4444'; context.fillText('Parejo', wordmarkLeft + fulboWidth, 80)
   context.fillStyle = '#c9d7bf'; context.font = '700 24px Manrope, system-ui'; context.textAlign = 'center'
   context.fillText(formatMatchShareTitle(options.rosterName), 540, 120, 940)
-  const drawPitch = (team: PitchTeam, left: number, accent: string) => {
+  const drawPitch = (team: PitchTeam, opponent: PitchTeam, left: number, accent: string) => {
     const top = pitchTop; const size = 400
     context.fillStyle = '#20744b'; context.fillRect(left, top, size, 690)
     context.fillStyle = '#1a6741'; for (let stripe = 0; stripe < 8; stripe += 2) context.fillRect(left + stripe * 50, top, 50, 690)
     context.strokeStyle = '#d9f2c3'; context.lineWidth = 7; context.strokeRect(left + 8, top + 8, size - 16, 674); context.beginPath(); context.moveTo(left, top + 345); context.lineTo(left + size, top + 345); context.stroke(); context.beginPath(); context.arc(left + 200, top + 345, 60, 0, Math.PI * 2); context.stroke()
     const title = team.operationalRating === undefined ? team.name : `${team.name} · ${fmt(team.operationalRating / team.players.length)}`
     context.fillStyle = accent; context.fillRect(left, pitchTop - 78, size, 54); context.fillStyle = '#172018'; context.font = '900 28px Manrope, system-ui'; context.fillText(title, left + 200, pitchTop - 41, 376)
-    const players = [...team.players].sort((a, b) => Number(isGoalkeeper(b.preferredPosition)) - Number(isGoalkeeper(a.preferredPosition)))
+    const players = pitchLineup(team, opponent)
     players.forEach((player) => {
       const coordinate = pitchCoordinates(player, players)
       const x = left + (coordinate.left / 100) * size; const y = top + (coordinate.top / 100) * 690
       context.fillStyle = player.color; context.beginPath(); context.arc(x, y, 27, 0, Math.PI * 2); context.fill(); context.strokeStyle = '#fffbed'; context.lineWidth = 4; context.stroke()
       context.fillStyle = '#172018'; context.font = '22px system-ui'; context.fillText(player.icon, x, y + 8)
-      context.fillStyle = '#fffbed'; context.font = '800 16px Manrope, system-ui'; context.fillText(formatSharedPlayerName(player), x, y - 39, 110)
+      context.fillStyle = '#fffbed'; context.font = '800 16px Manrope, system-ui'; context.fillText(pitchLabel(player), x, y - 39, 110)
     })
   }
   const drawRoster = (team: PitchTeam, left: number) => {
@@ -279,7 +294,7 @@ async function shareMatch(teamOne: PitchTeam, teamTwo: PitchTeam, options: {
     context.fillStyle = '#fff5d6'; context.font = '800 24px Manrope, system-ui'
     context.fillText(`Sin asignar: ${formatSharedPlayerName(options.unassigned)}`, 540, 164 + rosterHeight, 940)
   }
-  drawPitch(teamOne, 70, '#ffb36e'); drawPitch(teamTwo, 610, '#9dc4ff')
+  drawPitch(teamOne, teamTwo, 70, '#ffb36e'); drawPitch(teamTwo, teamOne, 610, '#9dc4ff')
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
   const file = blob && new File([blob], 'partido.png', { type: 'image/png' })
   if (file && navigator.share && navigator.canShare?.({ files: [file] })) {
@@ -1089,7 +1104,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
         {match.unassigned && <p className="unassigned">Sin asignar: <strong>{formatSharedPlayerName(match.unassigned)}</strong></p>}
         <section className="panel pitch-panel">
           <div className="panel-heading"><div><p className="eyebrow">2 · PIZARRA</p><h2>Cancha del partido</h2></div><button type="button" onClick={shareProposal}>Compartir ↗</button></div>
-          <div className="pitches"><Pitch team={match.teamOne} /><Pitch team={match.teamTwo} /></div>
+          <div className="pitches"><Pitch team={match.teamOne} opponent={match.teamTwo} /><Pitch team={match.teamTwo} opponent={match.teamOne} /></div>
         </section>
         {canManageRatings && <section className="panel result"><p className="eyebrow">3 · RESULTADO</p>
           {officialProposal && !selectedGuests.length ? <>
