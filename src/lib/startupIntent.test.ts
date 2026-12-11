@@ -31,13 +31,12 @@ it('opens the result sheet only with a recordable match, else explains with a to
   expect(resolveStartupIntent({ action: 'result' }, { ...manager, canManage: false })).toEqual({})
 })
 
-it('pre-selects matched players from a shared list and reports unmatched names', () => {
-  const plan = resolveStartupIntent({ share: { text: '1. Ana ✅\n2. Beto\n3. Zeta\n4. Yago' } }, manager)
-  expect(plan).toEqual({ tab: 'match', selectIds: ['a', 'b'], toast: 'Seleccioné 2 jugadores. Sin coincidencia: Zeta, Yago' })
-  expect(resolveStartupIntent({ share: { text: 'Ana' } }, manager)).toEqual({ tab: 'match', selectIds: ['a'], toast: 'Seleccioné 1 jugador.' })
+it('opens the shared text in the WhatsApp list review instead of guessing matches', () => {
+  expect(resolveStartupIntent({ share: { text: '1. Ana ✅\n2. Beto\n3. Zeta' } }, manager)).toEqual({ tab: 'match', importText: '1. Ana ✅\n2. Beto\n3. Zeta' })
+  expect(resolveStartupIntent({ share: { title: 'Lista jueves' } }, manager)).toEqual({ tab: 'match', importText: 'Lista jueves' })
 })
 
-it('ignores shared lists when the role cannot manage and explains an empty list', () => {
+it('ignores shared lists when the role cannot manage and explains a blank share', () => {
   expect(resolveStartupIntent({ share: { text: 'Ana' } }, { ...manager, canManage: false })).toEqual({})
-  expect(resolveStartupIntent({ share: { text: 'https://x.com' } }, manager)).toEqual({ tab: 'match', toast: 'No encontré nombres en lo que compartiste.' })
+  expect(resolveStartupIntent({ share: { text: '   ' } }, manager)).toEqual({ tab: 'match', toast: 'No encontré texto en lo que compartiste.' })
 })

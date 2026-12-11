@@ -1,9 +1,10 @@
-import { StrictMode } from 'react'
+import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { resolvePublicRoute } from './lib/publicRoutes'
 import { DeleteAccountPage, PrivacyPage } from './views/LegalPages'
 import OfflineBanner from './views/OfflineBanner'
+import { publicMatchToken } from './lib/publicMatchRoute'
 // Self-hosted brand fonts: the production CSP only allows same-origin fonts and styles.
 import '@fontsource/manrope/500.css'
 import '@fontsource/manrope/600.css'
@@ -23,8 +24,13 @@ if (window.isSecureContext && 'serviceWorker' in navigator) {
   else window.addEventListener('load', register, { once: true })
 }
 
+// /partido/<token> is the login-free public match page; it never mounts the private app.
+const PublicMatchPage = lazy(() => import('./views/PublicMatchPage'))
+const publicToken = publicMatchToken(window.location.pathname)
 const publicRoute = resolvePublicRoute(window.location.pathname)
-const page = publicRoute === 'privacy' ? <PrivacyPage /> : publicRoute === 'delete-account' ? <DeleteAccountPage /> : <App />
+const page = publicToken !== null
+  ? <Suspense fallback={null}><PublicMatchPage token={publicToken} /></Suspense>
+  : publicRoute === 'privacy' ? <PrivacyPage /> : publicRoute === 'delete-account' ? <DeleteAccountPage /> : <App />
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

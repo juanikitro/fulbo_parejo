@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { inferRatingScale } from '../domain/elo'
+import { RATING_SCALE } from '../domain/elo'
 import { useSheet } from '../lib/sheetGestures'
 import { assessmentSd, defaultPriorSd } from '../domain/initialRating'
 import {
@@ -31,7 +31,7 @@ function ComparisonCard({ player, shortcut, onPick }: { player: Player; shortcut
 
 export default function RatingAssessment({ players, onClose, onApply }: RatingAssessmentProps) {
   const ranked = useMemo(() => [...players].sort((a, b) => b.learnedRating - a.learnedRating || a.name.localeCompare(b.name, 'es-AR')), [players])
-  const scale = inferRatingScale(players)
+  const scale = RATING_SCALE
   const [step, setStep] = useState<Step>('select')
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set(ranked.map(({ id }) => id)))
   const [state, setState] = useState<AssessmentState | null>(null)

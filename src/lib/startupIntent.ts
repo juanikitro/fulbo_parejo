@@ -1,4 +1,3 @@
-import { matchSharedNames, parseSharedList } from './sharedList'
 
 /** Launch intents: app shortcuts (`?tab=…&action=…`) and the Web Share Target (`?share_text=…`). */
 
@@ -37,9 +36,8 @@ export type StartupContext = {
   players: readonly { id: string; name: string }[]
 }
 
-export type StartupPlan = { tab?: StartupTab; openResult?: boolean; selectIds?: string[]; toast?: string }
-
-const plural = (count: number) => `${count} jugador${count === 1 ? '' : 'es'}`
+/** `importText` opens the WhatsApp list review (views/WhatsAppListImport) prefilled with the shared text. */
+export type StartupPlan = { tab?: StartupTab; openResult?: boolean; importText?: string; toast?: string }
 
 export function resolveStartupIntent(intent: StartupIntent, context: StartupContext): StartupPlan {
   const plan: StartupPlan = {}
@@ -49,16 +47,11 @@ export function resolveStartupIntent(intent: StartupIntent, context: StartupCont
     if (context.hasRecordableMatch) plan.openResult = true
     else plan.toast = 'Todavía no hay un partido armado para cargar el resultado.'
   }
-  const sharedText = intent.share?.text || intent.share?.title
-  if (sharedText && context.canManage) {
+  const sharedText = (intent.share?.text || intent.share?.title || '').trim()
+  if (intent.share && context.canManage) {
     plan.tab = 'match'
-    const names = parseSharedList(sharedText)
-    if (names.length === 0) plan.toast = 'No encontré nombres en lo que compartiste.'
-    else {
-      const { matchedIds, unmatched } = matchSharedNames(names, context.players)
-      if (matchedIds.length) plan.selectIds = matchedIds
-      plan.toast = `${matchedIds.length ? `Seleccioné ${plural(matchedIds.length)}.` : 'No pude emparejar ningún jugador.'}${unmatched.length ? ` Sin coincidencia: ${unmatched.join(', ')}` : ''}`
-    }
+    if (sharedText) plan.importText = sharedText
+    else plan.toast = 'No encontré texto en lo que compartiste.'
   }
   return plan
 }

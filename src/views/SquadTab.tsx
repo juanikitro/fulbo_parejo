@@ -2,7 +2,7 @@ import { useRef, useState, type CSSProperties } from 'react'
 import { contactsSupported, pickContactNames } from '../lib/contactQueue'
 import { positionLabel } from '../data/catalog'
 import { certaintyLabel, certaintyLevel } from '../domain/initialRating'
-import { inferRatingScale } from '../domain/elo'
+import { RATING_SCALE } from '../domain/elo'
 import { operationalRating, type Player } from '../domain/types'
 import { usePullToRefresh } from '../lib/pullToRefresh'
 import { useRowSwipe } from '../lib/rowSwipe'
@@ -32,7 +32,7 @@ function OffsetIndicator({ offset }: { offset: number | undefined }) {
 
 type PlayerRowProps = {
   player: Player
-  scale: ReturnType<typeof inferRatingScale>
+  scale: number
   offset: number | undefined
   onOpenPlayerDetail: SquadTabProps['onOpenPlayerDetail']
   onEditPlayer: SquadTabProps['onEditPlayer']
@@ -56,7 +56,7 @@ export default function SquadTab({ activePlayers, players, latestOffsets, onCrea
     operationalRating(b) - operationalRating(a) || a.name.localeCompare(b.name, 'es-AR'),
   )
 
-  const scale = inferRatingScale(activePlayers)
+  const scale = RATING_SCALE
 
   return <section className="panel">{onRefresh && <div className="pull-indicator" data-status={pull.status} style={{ '--pull': `${pull.distance}px` } as CSSProperties} role="status" aria-live="polite">{pull.status !== 'idle' && <><i aria-hidden="true" /><span>{pull.status === 'refreshing' ? 'Actualizando…' : pull.status === 'ready' ? 'Soltá para actualizar' : 'Tirá para actualizar'}</span></>}</div>}<div className="panel-heading"><div><p className="eyebrow">TU PLANTEL</p><h2>{activePlayers.length} jugadores activos</h2></div><div className="panel-heading-actions"><button type="button" className="cancel-button" disabled={activePlayers.length < 3} title={activePlayers.length < 3 ? 'Hacen falta al menos 3 jugadores activos' : undefined} onClick={onAssessRatings}>⚖️ Reajustar medias</button>{contactsAvailable && <button type="button" className="cancel-button contacts-button" onClick={() => void pickContactNames().then((names) => { if (names.length) onImportContacts?.(names) })}>📇 Desde contactos</button>}<button onClick={onCreatePlayer}>+ Crear jugador</button></div></div><div className="squad-grid">{playersByRating.map((player) => <PlayerRow key={player.id} player={player} scale={scale} offset={latestOffsets.get(player.id)} onOpenPlayerDetail={onOpenPlayerDetail} onEditPlayer={onEditPlayer} onArchivePlayer={onArchivePlayer} />)}</div><div className="roster-export"><p className="muted">Respaldo manual del plantel.</p><button className="export-button" onClick={onExport}>↓ Exportar JSON</button></div></section>
 }
