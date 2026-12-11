@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Writes public/.well-known/assetlinks.json from the SHA-256 fingerprints shown in
 // Play Console > Test and release > App integrity > App signing (app signing key and
 // upload key), or printed by `keytool -list -v`. Usage:
