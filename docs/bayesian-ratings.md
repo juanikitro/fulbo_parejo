@@ -13,8 +13,8 @@ Player ratings no longer come from Elo plus a fixed 0.4 × initial + 0.6 × lear
 | Piece | Decision |
 |-------|----------|
 | Model | θᵢ ~ N(seedᵢ, σ₀ᵢ²). Each match observes `margin = 0.15 × (mean θ team A − mean θ team B) + N(0, 2.5²)` goals. |
-| Solver | Full-covariance Kalman filter. This is the exact sequential form of ridge regression with the initial rating as prior. It runs in `fulbo_parejo.replay_roster_ratings`. |
-| Single source of truth | `record_match`, `manage_match_history`, `update_roster_player` (base change), `reset_player_learning` and `apply_rating_assessment` all end in a full replay. Live writes and history edits therefore always agree. |
+| Solver | Full-covariance Kalman filter. This is the exact sequential form of ridge regression with the initial rating as prior. `fulbo_parejo.replay_roster_ratings` is the entry point; the model loop lives in `rating_replay_timeline` (see [Incremental replay](#incremental-replay)). |
+| Single source of truth | `record_match`, `manage_match_history`, `update_roster_player` (base change), `reset_player_learning` and `apply_rating_assessment` all end in a replay. A pure append resumes from the stored posterior; everything else replays in full. Both give the same numbers, so live writes and history edits always agree. |
 | Form drift | Each match played adds 1.0² to the variance, so recent form keeps counting. |
 | Robustness | The margin is clamped to ±6 goals. A win without a recorded margin counts as 1.5 goals. A draw counts as 0. |
 | Performance votes | Centred within each team and re-centred after weighting: 1 point per vote level, noise 6. They redistribute credit inside a team and cannot inflate the scale (the old ±50 % multiplier could). |
@@ -66,10 +66,95 @@ Adaptive binary insertion, starting from the current order. Each new player is f
 - [x] Vitest covers the priors, the sorter, ladder mapping, previews, the repository, and the demo.
 - [x] Independent verification: a separate reference implementation matched the SQL replay exactly, the backfill ran on seeded pre-existing Elo history (legacy null ordering, base edits, resets, archived players, 10-point roster), and security probes passed (internal functions and backup tables are closed to clients; assessment input validation holds).
 - [x] Browser check in demo mode, desktop and 390 px: creating a player in each mode, the full keyboard assessment flow, applying it, and the player detail.
+- [x] Incremental replay, `supabase/tests/incremental_rating_replay.sql` (PostgreSQL 17, full chain). On random timelines in a 100-scale and a 10-scale roster (3 seeds × 60 steps: appends, double appends, guests, edits, deletes, back-dated matches, base edits, resets, assessments, new players, prior changes, vote edits, archives), every replay takes the expected path. Every state equals a forced full replay: 218 incremental and 142 full checks. It also covers `record_match`, the model-digest and missing-snapshot fallbacks, grants, and the roster cascade.
+  - RED: before the migration, the test fails (`roster_rating_state` missing).
+  - Mutation: processing appended matches in reverse order fails the test.
+- [x] Concurrency probe: 8 sessions each ran 5 `record_match` calls on the same roster at once. All 40 replays were incremental, and the final ratings and every participant row equalled a forced full replay exactly (difference 0).
+- [x] All earlier SQL suites and `guest_match_results.sql` pass with the new migration on top.
+- [x] Independent verification of the incremental replay (separate agent):
+  - The full-replay loop is semantically identical to the guest-lane replay.
+  - Probes for status changes, null or raised `rating_order`, order ties, guests added to old matches, vote, margin and `created_at` edits, players moved between rosters, 10↔100 scale switches, prior edits and late events all fell back to a full replay, with zero difference.
+  - Four concurrent writers × 15 appends stayed incremental and exact, with no deadlock.
+  - New objects are closed to `anon` and `authenticated`.
+- [x] Calibration: 43 Vitest tests in `src/calibration`, including the fixture check against the real SQL replay (guests, null margins, assessment, base edit, reset). The full suite (242 tests) and `tsc -b` pass in Docker (`node:22`).
+
+## Incremental replay (migration `20261211210000_incremental_rating_replay.sql`)
+
+**Why.** A full replay is O(matches × roster²) in PL/pgSQL and runs on every recorded match. The filter is causal: a match appended at the end of the timeline cannot change any earlier posterior. So an append only needs the last posterior and one more update.
+
+**How it works.**
+
+1. Every replay stores the posterior in the private table `roster_rating_state`: player ids, mean vector, full covariance, the last timeline order, and a digest of every replay input.
+2. `replay_roster_ratings` takes the roster lock (`lock_rating_timeline`, already held by every caller) and tries `replay_roster_ratings_incremental` first.
+3. The incremental path resumes only when all of these hold:
+   - a snapshot exists and was written by the same model code (`rating_model_digest`, an md5 of the replay functions' source);
+   - the roster has exactly the same players;
+   - the digest of everything ordered at or before the snapshot is unchanged: players (seed, prior σ, base), matches and results, participants and votes, guests, rating events, and anything without an order;
+   - nothing but completed matches comes after the snapshot.
+4. Otherwise `replay_roster_ratings_full` replays from the priors. Edits, deletes, back-dated matches, base edits, resets, assessments, new or removed players, prior changes and constant changes all land here.
+5. Both paths run the same loop (`rating_replay_timeline`) with the same float8 state, so the results are identical, not just close.
+
+| Piece | Decision |
+|-------|----------|
+| Digest | Sum of a 64-bit hash (`hashtextextended`) per input row. It is O(rows) set-based SQL, not O(rows × roster²) PL/pgSQL. |
+| Observability | `roster_rating_state.last_mode` (`full` or `incremental`) and `incremental_count`. |
+| Safety | The table is a cache. Deleting a row only makes the next replay full. RLS is on and clients have no grants. It is deleted with its roster. |
+| Guests | The loop includes the guest terms of `20261211200000_guest_match_results.sql`; guest rows are part of the digest. |
+| Migration | Seeds a snapshot for every roster with a full replay. Stored ratings do not change. |
+
+**Benchmark** (local PostgreSQL 17 in Docker, random rosters; one appended match; times vary ±30 % between runs):
+
+| Roster | Full replay | Incremental append |
+|--------|-------------|--------------------|
+| 20 players, 200 matches | ~140–190 ms | ~20 ms |
+| 40 players, 500 matches | ~500–820 ms | ~20 ms |
+| 100 players, 1000 matches | ~4.2 s | ~60 ms |
+
+The full replay costs the same as before this change. The remaining incremental cost is mostly the digest pass, which is linear in the history.
+
+**Seam with guest results.** `20261211200000_guest_match_results.sql` replaced the old `replay_roster_ratings` body. This migration runs after it and moves that body, guest terms included, into `rating_replay_timeline`. Future model changes edit `rating_replay_timeline` (and `replay_roster_ratings_full` for priors and events); the model digest then invalidates old snapshots automatically.
+
+## Calibration (offline harness, `src/calibration/`)
+
+**Why.** The constants were reasoned defaults. Fitting them needs data, and this work had no access to production. The harness is offline and reproducible, so it can be re-run on a real export.
+
+**How it works.**
+
+1. `model.ts` is a TypeScript reference of the SQL model, with guests. `fixtures/sql-replay-reference.json` is a roster replayed by the real SQL and exported. A test checks that the TypeScript model reproduces it (mean within 1e-6, σ within the stored 4-decimal rounding).
+2. `evaluate.ts` scores walk-forward: each match is predicted from the posterior before that match. Metrics: margin log-likelihood, 3-way Brier score, and goal-difference MAE.
+3. `fit.ts` grid-searches σ₀, goals per point, margin noise and drift by mean predictive log-likelihood. Assessment noise is fitted only if the export contains assessments; otherwise it is reported as not fittable.
+4. `synthetic.ts` generates rosters from known true skills to check that the fit recovers known constants.
+
+**Run it.**
+
+- Synthetic study: `npm run calibrate -- --synthetic [--seed N]`.
+- Real data:
+  1. Export one roster, read-only: `psql "$DATABASE_URL" -At -v roster=<uuid> -f docs/rating-calibration-export.sql > roster.json`. Names are not exported.
+  2. Fit: `npm run calibrate -- roster.json [--grid coarse|fine] [--burn-in N]`.
+  3. Change the constants only if the fitted values beat the defaults clearly, and on more than one roster. Edit them in `rating_replay_timeline` and `replay_roster_ratings_full` in a new migration, mirror them in `src/calibration/model.ts`, and regenerate the fixture.
+
+**Synthetic findings** (3 rosters × 24 players × 150 matches per scenario, seed 1, coarse grid):
+
+| True process | Fitted σ₀ / k / noise / drift | LL fitted vs defaults |
+|--------------|-------------------------------|-----------------------|
+| Defaults (10 / 0.15 / 2.5 / 1) | 13 / 0.10 / 2.5 / 2 | −2.407 vs −2.409 |
+| k = 0.10 | 6 / 0.10 / 2.5 / 2 | −2.361 vs −2.368 |
+| k = 0.25 | 8 / 0.25 / 2.5 / 1 | −2.404 vs −2.418 |
+| noise = 2 | 10 / 0.15 / 2 / 0 | −2.178 vs −2.221 |
+| noise = 3.5 | 16 / 0.15 / 3 / 0 | −2.610 vs −2.664 |
+| drift = 0 | 10 / 0.10 / 2.5 / 0.5 | −2.368 vs −2.374 |
+| drift = 2 | 10 / 0.10 / 2.5 / 2 | −2.406 vs −2.410 |
+
+- When the data follow the defaults, the defaults score within 0.002 log-likelihood per match of the optimum. Each fitted value is within one grid step.
+- Goals per point and margin noise are recoverable. σ₀ and drift are weakly identifiable from a few hundred matches.
+- **Decision: the shipped defaults stay.** Synthetic data can only show that the harness works; it cannot say which constants fit real football. Fitting on real data is pending a user export.
+- Tightly balanced teams carry little signal and bias the fitted goals-per-point downward. Real rosters that balance well may under-estimate it.
 
 ## Limitations
 
-- The constants (σ₀ 10, 0.15 goals/point, noise 2.5, drift 1, assessment noise 5) are reasoned defaults. They are not fitted to real data.
+- The constants (σ₀ 10, 0.15 goals/point, noise 2.5, drift 1, assessment noise 5) are still reasoned defaults. The calibration harness exists, but it has only run on synthetic data. Fitting on real data waits for an export.
 - A covariance update can move players who were not in a match. Their `rating_offset` rows do not show that movement; the final `learned_rating` and `rating_sd` do.
-- A replay is O(matches × roster²) in PL/pgSQL. It is fine for amateur rosters (tens of players, hundreds of matches). Very large rosters would need an incremental path.
+- Only pure appends are incremental. Any edit, back-dated match, base edit, reset or assessment still costs a full replay, which is O(matches × roster²).
+- The incremental path still reads the whole history once to check the digest. That pass is linear and set-based, but not constant time.
+- The digest is a sum of 64-bit hashes. Two different changes that collide would be missed; the chance is negligible, and the input is the roster's own data.
 - An assessment is evidence, not an override. A player ranked first can stay slightly below another one who has a lot of match history.
