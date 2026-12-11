@@ -23,7 +23,7 @@ The visual layer that implements most of rules 1–5 and 8 is described in [plan
 
 ## Current state (11 December 2026)
 
-The whole backlog below was implemented on branch `codex/mobile-first-ux` (P0, then P1, then P2). Push notifications stay out of scope until roadmap item 4 has a backend.
+The whole backlog below was implemented on branch `codex/mobile-first-ux` (P0, then P1, then P2). Push notifications now have a backend and one trigger (result recorded): see [push-notifications.md](push-notifications.md).
 
 | Priority | Items | How it works |
 |----------|-------|--------------|

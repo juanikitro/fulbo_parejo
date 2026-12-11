@@ -45,6 +45,7 @@ Sin vínculo, una Cuenta "Jugador" no sabe cuál de los jugadores es. Con víncu
 
 Recordatorios para confirmar asistencia, aviso de equipos armados y aviso al organizador para cargar el resultado. Hoy ya existe la señal "partidos sin resultado" en el panel de administración, pero el organizador no recibe ningún aviso.
 
+- Estado: ya existe el backend de push (suscripciones, cola, servicio emisor) con un aviso, "Resultado cargado". Detalle y oportunidades: [push-notifications.md](push-notifications.md).
 - Opciones: push de la PWA (gratis, con soporte limitado en iOS) o un texto listo para WhatsApp (sin infraestructura). Conviene empezar por WhatsApp, que ya se usa para el resumen.
 
 ### 5. Alta rápida y primer uso

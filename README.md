@@ -43,6 +43,8 @@ Antes de desplegar, revisá las políticas RLS de la migración y verificá las 
 
 Producción corre en Railway. GitHub Actions valida tests y build; no despliega ni aplica migraciones. Railway construye los servicios vinculados a GitHub cuando cambia su código. Las migraciones de producción son operaciones explícitas y deben ser retrocompatibles.
 
+Notificaciones push (Web Push): arquitectura, despliegue del servicio `push-sender` y oportunidades de uso en [docs/push-notifications.md](docs/push-notifications.md).
+
 Consulta el [runbook de estabilidad de Railway](docs/railway-stability.md) para diagnosticar cortes, verificar backups y planificar cambios de disponibilidad.
 
 ## Mejoras futuras
