@@ -28,3 +28,14 @@ it('restores the roster title and signed movement without showing zero or missin
   expect(formatShareMovement(0)).toBeNull()
   expect(formatShareMovement(undefined)).toBeNull()
 })
+
+it('leads with the venue and time header and ends with the public link when present', () => {
+  expect(formatMatchShareText(
+    { name: 'Claro', players: [{ name: 'Sol' }] },
+    { name: 'Oscuro', players: [{ name: 'Luz' }] },
+    undefined,
+    { header: 'El Globito · 21hs · Jueves 17/12', link: 'https://fulbo.example/partido/abc' },
+  )).toBe('El Globito · 21hs · Jueves 17/12\n\nClaro\n• Sol\n\nVS\n\nOscuro\n• Luz\n\nMirá el partido: https://fulbo.example/partido/abc')
+  expect(formatMatchShareText({ name: 'A', players: [] }, { name: 'B', players: [] }, undefined, { header: '' }))
+    .toBe('A\n\n\nVS\n\nB\n')
+})

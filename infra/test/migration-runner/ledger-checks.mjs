@@ -149,7 +149,7 @@ try {
     assert.ok(block, name + ' not found in archive_contract.py')
     return [...block[1].matchAll(/"([a-z_]+)"/g)].map((match) => match[1])
   }
-  const admitted = [...contractSet('APP_TABLES'), 'player_rating_events', ...contractSet('ELO_SNAPSHOT_TABLES'), ...contractSet('GUEST_RESULT_TABLES'), ...contractSet('RATING_STATE_TABLES')].sort().join(',')
+  const admitted = [...contractSet('APP_TABLES'), 'player_rating_events', ...contractSet('ELO_SNAPSHOT_TABLES'), ...contractSet('GUEST_RESULT_TABLES'), ...contractSet('RATING_STATE_TABLES'), ...contractSet('PUBLIC_MATCH_TABLES'), ...contractSet('PLAYER_ACCOUNT_TABLES')].sort().join(',')
   const tablesSql = "select string_agg(c.relname, ',' order by c.relname collate \"C\") from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'fulbo_parejo' and c.relkind = 'r';"
   assert.equal(psql(tablesSql), admitted, 'fulbo_parejo tables after all migrations differ from the backup archive contract')
   // Negative control: the comparison itself must flag a table the contract does not list.
@@ -158,6 +158,17 @@ try {
   psql('drop table fulbo_parejo.contract_drift_probe;')
   assert.equal(psql(tablesSql), admitted)
   console.log('PASS: every fulbo_parejo table after all migrations is admitted by the backup archive contract')
+  // The anonymous role reaches fulbo_parejo only for the public match page (20261212130000).
+  // Any other function it can execute, or any table privilege it holds, is a public API leak.
+  const anonSurfaceSql = "select coalesce(string_agg(p.proname, ',' order by p.proname collate \"C\"), '') from pg_proc p where p.pronamespace = 'fulbo_parejo'::regnamespace and has_function_privilege('anon', p.oid, 'EXECUTE');"
+  const anonTablesSql = "select count(*) from pg_class c where c.relnamespace = 'fulbo_parejo'::regnamespace and c.relkind in ('r', 'v', 'm', 'S') and (has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') or (c.relkind = 'S' and has_sequence_privilege('anon', c.oid, 'USAGE, SELECT, UPDATE')));"
+  assert.equal(psql(anonSurfaceSql), 'get_public_match', 'anon can execute fulbo_parejo functions beyond get_public_match')
+  assert.equal(psql(anonTablesSql), '0', 'anon holds a fulbo_parejo table or sequence privilege')
+  // Negative control: a function created without revoking PUBLIC must be flagged.
+  psql('create function fulbo_parejo.anon_surface_probe() returns int language sql as $$ select 1 $$;')
+  assert.notEqual(psql(anonSurfaceSql), 'get_public_match', 'an anon-executable probe function was not detected')
+  psql('drop function fulbo_parejo.anon_surface_probe();')
+  console.log('PASS: anon can execute only get_public_match in fulbo_parejo and holds no table privilege')
   const current = migrate(['fingerprint'])
   const readiness = launch(['--name', owner + '-ready', '--network', 'container:' + db,
     '--env', 'DATABASE_URL=' + uri, '--env', 'PORT=8080', image])

@@ -33,8 +33,32 @@ Cuenta con acceso operativo completo a un Plantel: crea y edita Jugadores y Part
 _Avoid_: Propietario secundario, lector
 
 **Jugador (acceso)**:
-Cuenta invitada a un Plantel compartido que sólo puede consultar su Plantel, sus Jugadores y el Historial.
+Cuenta invitada a un Plantel compartido que ve el catálogo de Jugadores (nombre, Identidad visual y posición, sin valoraciones) y arma propuestas de Partido. No lee valoraciones, Historial ni accesos.
 _Avoid_: Participante editable, colaborador
+
+**Cuenta vinculada**:
+Cuenta de Google que el Propietario o el Cuerpo técnico vincula a un Jugador del Plantel con un Enlace de ficha. Sólo ve a ese Jugador: su Figurita, su evolución y los Partidos que jugó, con los nombres de compañeros y rivales. No ve valoraciones ni detalles de otros Jugadores ni administra el Plantel. Es independiente del Acceso al Plantel: vincularse no da acceso y una Cuenta con Jugador (acceso) también puede vincularse. Un Jugador tiene a lo sumo una Cuenta vinculada y una Cuenta, a lo sumo un Jugador por Plantel.
+_Avoid_: Usuario del jugador, login del jugador, Jugador (acceso)
+
+**Enlace de ficha**:
+Enlace personal de un solo Jugador, válido 3 días, que una persona abre e inicia sesión con Google para quedar como su Cuenta vinculada. Un enlace nuevo reemplaza al pendiente; desvincular lo anula.
+_Avoid_: Invitación al plantel
+
+**Mi ficha**:
+Pantalla de la Cuenta vinculada con la Figurita, el resumen y los Partidos jugados de su Jugador.
+_Avoid_: Perfil, panel del jugador
+
+**Figurita**:
+Tarjeta compartible de un Jugador con su Banda de nivel, racha, mejor dupla, evolución, Identidad visual y el nombre del Plantel. Se exporta como imagen.
+_Avoid_: Ficha técnica, carta FIFA
+
+**Banda de nivel**:
+Rango con nombre de la escala 1-100 en el que cae la Valoración aprendida (por ejemplo, Crack 70–79). La Figurita muestra la banda, nunca el número.
+_Avoid_: Media exacta, ranking
+
+**Escala de valoración**:
+Toda Valoración vive en una única escala de 1 a 100. Los Planteles de la vieja escala de 10 puntos se convirtieron multiplicando por 10.
+_Avoid_: Escala de 10, escala inferida
 
 **Autenticación Google**:
 Mecanismo por el que una Cuenta se identifica mediante su identidad de Google, sin credenciales locales propias de la aplicación.
@@ -94,7 +118,19 @@ _Avoid_: Formación arrastrable, táctica configurable
 
 **Resumen para WhatsApp**:
 Exportación mobile del armado confirmado que combina un texto con los dos Equipos y una imagen del Layout de cancha para compartir mediante la hoja nativa del dispositivo.
-_Avoid_: Copiar sólo nombres, enlace público al partido
+_Avoid_: Copiar sólo nombres
+
+**Link del partido**:
+Página pública de sólo lectura, sin login, con un armado congelado: nombres, identidad visual y posiciones de los dos Equipos, la Lectura de la cancha y la invitación a armar el partido de otro grupo. Nunca muestra valoraciones, el nombre del Plantel ni datos de Cuentas. Vence y se puede desactivar.
+_Avoid_: Plantel público, perfil público
+
+**Lectura de la cancha**:
+Resumen vendedor del armado en el Link del partido: veredicto de paridad, pronóstico, duelos clave e identidad de cada Equipo. Se deriva de la propuesta, las posiciones y la química sin publicar ningún número.
+_Avoid_: Explicación del matchmaking, ranking
+
+**Cancha y horario**:
+Datos opcionales del Partido que se organiza (cancha, día y hora) que encabezan la imagen, el texto compartido y el Link del partido, como "El Globito · 21hs · Jueves 17/12".
+_Avoid_: Reserva, agenda
 
 **Exportación JSON**:
 Descarga manual del Plantel, Jugadores, Partidos, Resultados y valoraciones en un formato versionado. Es una copia de respaldo y no la fuente principal de persistencia.

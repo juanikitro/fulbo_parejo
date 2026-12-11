@@ -1,7 +1,9 @@
+import { RATING_MIN, RATING_SCALE } from './elo'
+
 export function parseInitialRating(draft: string): number | null {
   if (!draft.trim()) return null
   const rating = Number(draft)
-  return Number.isFinite(rating) && rating >= 0 && rating <= 100 ? rating : null
+  return Number.isFinite(rating) && rating >= RATING_MIN && rating <= RATING_SCALE ? rating : null
 }
 
 // Send intent rather than the editor's stale copy of the base.
