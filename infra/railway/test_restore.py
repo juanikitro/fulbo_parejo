@@ -28,6 +28,10 @@ MIGRATED = (
     "ACL match_proposal_private FUNCTION proposal_inputs(p_actor_id uuid, p_roster_id uuid, p_selected uuid[]) postgres",
 )
 MIGRATED_RLS = ("ROW SECURITY fulbo_parejo player_rating_events postgres",)
+# The Bayesian ratings migration keeps the last Elo values in two private snapshot tables.
+ELO_SNAPSHOT = tuple(f"{kind} fulbo_parejo {name} postgres"
+                     for kind in ("TABLE", "TABLE DATA", "ROW SECURITY")
+                     for name in ("match_participant_elo_backup", "player_elo_backup"))
 
 
 def toc(entries):
@@ -48,6 +52,20 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual(plan.selection[-1], "--schema=match_proposal_private")
         self.assertEqual(plan.tables, tuple(sorted((*TABLES, "player_rating_events"))))
         self.assertTrue(plan.migrated)
+
+    def test_bayesian_archive_includes_both_elo_snapshot_tables(self):
+        plan = restore.archive_plan(toc(BASE + MIGRATED + MIGRATED_RLS + ELO_SNAPSHOT))
+        self.assertTrue(plan.migrated)
+        self.assertEqual(plan.tables, tuple(sorted((*TABLES, "player_rating_events",
+                                                    "player_elo_backup", "match_participant_elo_backup"))))
+
+    def test_rejects_partial_elo_snapshot_or_snapshot_without_timeline(self):
+        full = BASE + MIGRATED + MIGRATED_RLS
+        for missing in ELO_SNAPSHOT:
+            with self.subTest(missing=missing), self.assertRaisesRegex(RuntimeError, "inventory"):
+                restore.archive_plan(toc(full + tuple(entry for entry in ELO_SNAPSHOT if entry != missing)))
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            restore.archive_plan(toc(BASE + ELO_SNAPSHOT))
 
     def test_rejects_partial_archive_and_unrecognized_app_tables(self):
         for missing in MIGRATED:

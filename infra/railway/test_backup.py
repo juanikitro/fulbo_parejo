@@ -12,7 +12,7 @@ from unittest.mock import call, Mock, patch
 
 import backup
 import restore
-from test_restore import BASE, MIGRATED, MIGRATED_RLS, toc
+from test_restore import BASE, ELO_SNAPSHOT, MIGRATED, MIGRATED_RLS, toc
 
 
 PRIVATE_HOST = "postgres.railway.internal"
@@ -180,6 +180,14 @@ class BackupTests(unittest.TestCase):
         self.timeline_statuses = iter((b"t\n", b"t\n"))
         self.toc = toc(BASE + MIGRATED + MIGRATED_RLS)
         self.run_backup()
+        self.s3.put_object.assert_called_once()
+        self.s3.delete_object.assert_called_once_with(Bucket="backup-test", Key=OLD_BACKUP)
+
+    def test_bayesian_archive_with_elo_snapshot_is_uploaded_and_retained(self):
+        self.timeline_statuses = iter((b"t\n", b"t\n"))
+        self.toc = toc(BASE + MIGRATED + MIGRATED_RLS + ELO_SNAPSHOT)
+        self.run_backup()
+        self.assertIn("ENCRYPTED_BACKUP_ROUNDTRIP_OK", self.output.getvalue())
         self.s3.put_object.assert_called_once()
         self.s3.delete_object.assert_called_once_with(Bucket="backup-test", Key=OLD_BACKUP)
 
