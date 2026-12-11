@@ -51,7 +51,7 @@ export function describeMatchProposal(proposal: MatchProposal, { manuallyAdjuste
     criteria.unshift('Los equipos se ajustaron manualmente; los criterios del armado automático no explican los cambios.')
   }
   criteria.push(...lineupCriteria(teamOne.players, teamTwo.players))
-  if (evidence?.positionChangedArrangement) criteria.push('El ajuste por posiciones cambió esta propuesta. La cobertura secundaria tiene menor peso.')
+  if (evidence?.positionChangedArrangement) criteria.push('El ajuste por posiciones cambió esta propuesta. La posición secundaria sólo se usa cuando empareja las líneas.')
   if (evidence?.chemistryChangedArrangement) {
     summary.push('química decisiva')
     criteria.push(`La historia de parejas con al menos ${CHEMISTRY_CONFIDENCE_MATCHES} partidos en el mismo equipo cambió esta propuesta.`)

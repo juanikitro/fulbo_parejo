@@ -30,6 +30,7 @@ import MatchGuestEditor from './views/MatchGuestEditor'
 import { PositionPicker } from './views/PositionPicker'
 import InstallPrompt, { InstallAppButton, useInstallPrompt } from './views/InstallPrompt'
 import { signInWithGoogle, signOut, supabase } from './lib/supabase'
+import { DEMO_USER_ID } from './lib/demoRepository'
 
 const SquadTab = lazy(() => import('./views/SquadTab'))
 const HistoryTab = lazy(() => import('./views/HistoryTab'))
@@ -230,7 +231,7 @@ function Pitch({ team, opponent }: { team: PitchTeam; opponent: PitchTeam }) {
   return <div className="pitch" aria-label={`Cancha ${team.name}`}><span className="centre-circle" />{players.map((player) => {
     const coordinate = pitchCoordinates(player, players)
     const label = pitchLabel(player)
-    return <div className={player.secondary ? 'pitch-player secondary-role' : 'pitch-player'} key={player.id} style={{ left: `${coordinate.left}%`, top: `${coordinate.top}%` }} title={player.secondary ? `${label}: posición secundaria` : label}><span aria-hidden="true" style={{ backgroundColor: player.color }}>{player.icon}</span><small>{label}</small></div>
+    return <div className={player.secondary ? 'pitch-player secondary-role' : 'pitch-player'} key={player.id} style={{ left: `${coordinate.left}%`, top: `${coordinate.top}%` }} title={player.secondary ? `${label}: posición secundaria` : label}><span aria-hidden="true" style={{ backgroundColor: player.color }}>{player.icon}</span><small>{formatSharedPlayerName(player)}</small></div>
   })}</div>
 }
 
@@ -343,8 +344,9 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
   const configured = Boolean(supabase)
   const [themePreference, setThemePreference] = useState<ThemePreference>(loadThemePreference)
   const [sessionReady, setSessionReady] = useState(!configured)
-  const [userId, setUserId] = useState<string | null>(null)
-  const actor = useRef<string | null>(null)
+  // Without Supabase settings the app opens the local demo roster (see lib/demoRepository) instead of the login.
+  const [userId, setUserId] = useState<string | null>(configured ? null : DEMO_USER_ID)
+  const actor = useRef<string | null>(configured ? null : DEMO_USER_ID)
   const isAccountCurrent = useCallback(() => userId !== null && actor.current === userId, [userId])
   const [adminRoute, setAdminRoute] = useState(() => adminHash(window.location.hash))
   const [adminAccess, setAdminAccess] = useState<{ userId: string; allowed: boolean } | null>(null)
@@ -376,7 +378,7 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
   }, [])
 
   useEffect(() => {
-    if (!userId) { setAdminAccess(null); return }
+    if (!userId || !configured) { setAdminAccess(null); return }
     let active = true
     void import('./admin/api').then(({ isAdmin }) => isAdmin()).then((allowed) => {
       if (active && actor.current === userId) setAdminAccess({ userId, allowed })
@@ -504,7 +506,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const detailRequest = useRef(0)
   const [ratingInfoOpen, setRatingInfoOpen] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(() => supabase ? null : 'Modo demo: sin login, los cambios quedan sólo en este navegador.')
 
   const canManageRatings = rosterRole === 'owner' || rosterRole === 'technical'
 
@@ -537,16 +539,16 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
 
   useEffect(() => {
     const db = supabase
-    if (!db || !userId) return
+    if (!userId) return
     let live = true
     const initializeRoster = async () => {
       setRosterLoading(true)
       try {
-        const user = await retry(async () => {
+        const user = db ? await retry(async () => {
           const { data, error } = await db.auth.getUser()
           if (error) throw error
           return data.user
-        }, rosterLoadRetry)
+        }, rosterLoadRetry) : { id: userId }
         if (!live) return
         if (!user || user.id !== userId) { setRosterLoading(false); return }
         const deps: StartupDeps = {
@@ -584,8 +586,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   }, [userId, startupAttempt, isAccountCurrent])
 
   useEffect(() => {
-    const db = supabase
-    if (!db || !userId || !rosterId) return
+    if (!userId || !rosterId) return
     let live = true
     const generation = rosterGeneration.current
     const isCurrent = () => live && generation === rosterGeneration.current
@@ -961,6 +962,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     finally { if (generation === rosterGeneration.current) setSaving(false) }
   }
   const logout = async () => {
+    if (!supabase) { setMessage('Estás en modo demo: no hay sesión que cerrar.'); return }
     setSaving(true)
     try { await signOut() } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo cerrar sesión.') } finally { setSaving(false) }
   }

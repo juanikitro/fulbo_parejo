@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest'
+import { createDemoRepository, DEMO_ROSTER_ID, DEMO_USER_ID, type DemoStorage } from './demoRepository'
+
+const memoryStorage = (): DemoStorage => {
+  const values = new Map<string, string>()
+  return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value) } }
+}
+
+describe('demo repository', () => {
+  it('opens the seeded demo roster as its owner without any account', async () => {
+    const demo = createDemoRepository(memoryStorage())
+    expect(await demo.findExistingRosterId(DEMO_USER_ID)).toBe(DEMO_ROSTER_ID)
+    expect(await demo.getRosterRole(DEMO_ROSTER_ID)).toBe('owner')
+    const players = await demo.loadPlayers(DEMO_ROSTER_ID)
+    expect(players.length).toBeGreaterThanOrEqual(10)
+    expect(players.some(({ secondaryPosition }) => secondaryPosition === 'PO')).toBe(true)
+  })
+
+  it('keeps player edits in the browser storage between sessions', async () => {
+    const storage = memoryStorage()
+    const demo = createDemoRepository(storage)
+    const [first] = await demo.loadPlayers(DEMO_ROSTER_ID)
+    await demo.updatePlayer(first.id, { name: 'Renombrado', baseRating: 4, preferredPosition: 'DC', secondaryPosition: 'PO', icon: first.icon, color: first.color })
+    const created = await demo.createPlayer(DEMO_ROSTER_ID, { name: 'Nuevo', baseRating: 6, learnedRating: 6, eloSeed: 6, preferredPosition: 'MC', icon: '⚽', color: '#000000' })
+    await demo.setArchived(created.id, true)
+
+    const reloaded = await createDemoRepository(storage).loadPlayers(DEMO_ROSTER_ID)
+    expect(reloaded.find(({ id }) => id === first.id)).toMatchObject({ name: 'Renombrado', baseRating: 4, preferredPosition: 'DC', secondaryPosition: 'PO' })
+    expect(reloaded.find(({ id }) => id === created.id)).toMatchObject({ name: 'Nuevo', archived: true })
+  })
+
+  it('refuses to record results instead of pretending they were saved', async () => {
+    const demo = createDemoRepository(memoryStorage())
+    await expect(demo.recordMatch()).rejects.toThrow('modo demo')
+    expect(await demo.loadHistory(DEMO_ROSTER_ID)).toEqual({ entries: [], hasMore: false })
+  })
+})

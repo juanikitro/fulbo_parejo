@@ -4,7 +4,11 @@ import type { PerformanceRating, RecordedResult } from '../domain/elo'
 import type { HistoricalSubstitution } from '../domain/historySubstitutions'
 import type { ProposalPlayer } from '../domain/matchProposalContract'
 import type { RosterAccessEntry, RosterRole } from './rosterAccess'
+import { createDemoRepository } from './demoRepository'
 import { supabase } from './supabase'
+
+// Without Supabase settings the app runs on a local demo roster instead of requiring a login.
+const demo = supabase ? null : createDemoRepository()
 
 type PlayerRow = {
   id: string
@@ -76,6 +80,7 @@ function validRosterName(name: string) {
 }
 
 export async function findExistingRosterId(userId: string): Promise<string | null> {
+  if (demo) return demo.findExistingRosterId(userId)
   const db = client()
   const existing = await db.from('rosters').select('id').eq('owner_id', userId).order('created_at', { ascending: true }).limit(1).maybeSingle()
   if (existing.error) throw existing.error
@@ -86,6 +91,7 @@ export async function findExistingRosterId(userId: string): Promise<string | nul
 }
 
 export async function createRoster(userId: string, name: string): Promise<RosterSummary> {
+  if (demo) return demo.createRoster(userId, name)
   const value = validRosterName(name)
   const response = await client().from('rosters').insert({ owner_id: userId, name: value }).select(rosterFields).single()
   if (response.error) throw new Error('No se pudo crear el plantel. Revisá tus planteles antes de volver a intentar.')
@@ -93,6 +99,7 @@ export async function createRoster(userId: string, name: string): Promise<Roster
 }
 
 export async function renameRoster(rosterId: string, userId: string, name: string): Promise<RosterSummary> {
+  if (demo) return demo.renameRoster(rosterId, userId, name)
   const value = validRosterName(name)
   const response = await client().from('rosters').update({ name: value }).eq('id', rosterId).eq('owner_id', userId).select(rosterFields).single()
   if (response.error) throw new Error('No se pudo renombrar el plantel.')
@@ -100,29 +107,34 @@ export async function renameRoster(rosterId: string, userId: string, name: strin
 }
 
 export async function loadAccessibleRosters(): Promise<RosterSummary[]> {
+  if (demo) return demo.loadAccessibleRosters()
   const response = await client().from('rosters').select(rosterFields).order('created_at')
   if (response.error) throw response.error
   return (response.data as RosterRow[]).map(toRosterSummary)
 }
 
 export async function loadActiveRosterId(userId: string) {
+  if (demo) return demo.loadActiveRosterId(userId)
   const response = await client().from('roster_preferences').select('active_roster_id').eq('user_id', userId).maybeSingle()
   if (response.error) throw response.error
   return response.data?.active_roster_id as string | null | undefined
 }
 
 export async function saveActiveRosterId(userId: string, rosterId: string) {
+  if (demo) return demo.saveActiveRosterId(userId, rosterId)
   const response = await client().from('roster_preferences').upsert({ user_id: userId, active_roster_id: rosterId }, { onConflict: 'user_id' })
   if (response.error) throw response.error
 }
 
 export async function getRosterRole(rosterId: string): Promise<RosterRole | null> {
+  if (demo) return demo.getRosterRole(rosterId)
   const response = await client().rpc('get_roster_role', { p_roster_id: rosterId })
   if (response.error) throw response.error
   return response.data === 'owner' || response.data === 'technical' || response.data === 'player' ? response.data : null
 }
 
 export async function loadProposalCatalog(rosterId: string): Promise<ProposalPlayer[]> {
+  if (demo) return demo.loadProposalCatalog(rosterId)
   const response = await client().rpc('proposal_roster_catalog', { p_roster_id: rosterId })
   if (response.error) throw response.error
   return (response.data as (Omit<ProposalPlayer, 'preferredPosition'> & { preferred_position: Position | null })[])
@@ -130,6 +142,7 @@ export async function loadProposalCatalog(rosterId: string): Promise<ProposalPla
 }
 
 export async function listRosterAccess(rosterId: string): Promise<RosterAccessEntry[]> {
+  if (demo) return demo.listRosterAccess(rosterId)
   const response = await client().rpc('list_roster_access', { p_roster_id: rosterId })
   if (response.error) throw response.error
   return (response.data as { user_id: string; display_name: string; access_role: RosterRole }[])
@@ -137,21 +150,25 @@ export async function listRosterAccess(rosterId: string): Promise<RosterAccessEn
 }
 
 export async function updateRosterAccessRole(rosterId: string, userId: string, role: Exclude<RosterRole, 'owner'>) {
+  if (demo) return demo.updateRosterAccessRole(rosterId, userId, role)
   const response = await client().rpc('update_roster_access_role', { p_roster_id: rosterId, p_user_id: userId, p_role: role })
   if (response.error) throw response.error
 }
 
 export async function removeRosterAccess(rosterId: string, userId: string) {
+  if (demo) return demo.removeRosterAccess(rosterId, userId)
   const response = await client().rpc('remove_roster_access', { p_roster_id: rosterId, p_user_id: userId })
   if (response.error) throw response.error
 }
 
 export async function transferRosterOwnership(rosterId: string, userId: string) {
+  if (demo) return demo.transferRosterOwnership(rosterId, userId)
   const response = await client().rpc('transfer_roster_ownership', { p_roster_id: rosterId, p_new_owner_id: userId })
   if (response.error) throw response.error
 }
 
 export async function createRosterInvitation(rosterId: string, role: Exclude<RosterRole, 'owner'> = 'player') {
+  if (demo) return demo.createRosterInvitation(rosterId, role)
   const response = await client().rpc('create_roster_invitation', { p_roster_id: rosterId, p_role: role })
   if (response.error) throw response.error
   const row = (response.data as Array<{ token: string; expires_at: string }>)[0]
@@ -160,6 +177,7 @@ export async function createRosterInvitation(rosterId: string, role: Exclude<Ros
 }
 
 export async function acceptRosterInvitation(token: string) {
+  if (demo) return demo.acceptRosterInvitation(token)
   const response = await client().rpc('accept_roster_invitation', { p_token: token })
   if (response.error) throw response.error
   if (!response.data) throw new Error('No se pudo aceptar la invitación.')
@@ -167,12 +185,14 @@ export async function acceptRosterInvitation(token: string) {
 }
 
 export async function loadPlayers(rosterId: string) {
+  if (demo) return demo.loadPlayers(rosterId)
   const response = await client().from('players').select(playerColumns).eq('roster_id', rosterId).order('archived_at', { ascending: true, nullsFirst: true }).order('name')
   if (response.error) throw response.error
   return (response.data as PlayerRow[]).map(fromRow)
 }
 
 export async function createPlayer(rosterId: string, player: Omit<Player, 'id' | 'archived'>) {
+  if (demo) return demo.createPlayer(rosterId, player)
   const response = await client().from('players').insert({
     roster_id: rosterId,
     name: player.name.trim(),
@@ -194,6 +214,7 @@ type PlayerEdit = Pick<Player, 'name' | 'preferredPosition' | 'icon' | 'color'> 
 }
 
 export async function updatePlayer(playerId: string, player: PlayerEdit) {
+  if (demo) return demo.updatePlayer(playerId, player)
   const response = await client().rpc('update_roster_player', {
     p_player_id: playerId,
     p_name: player.name.trim(),
@@ -208,12 +229,14 @@ export async function updatePlayer(playerId: string, player: PlayerEdit) {
 }
 
 export async function resetPlayerLearning(playerId: string) {
+  if (demo) return demo.resetPlayerLearning(playerId)
   const response = await client().rpc('reset_player_learning', { p_player_id: playerId }).single()
   if (response.error) throw response.error
   return fromRow(response.data as PlayerRow)
 }
 
 export async function setArchived(playerId: string, archived: boolean) {
+  if (demo) return demo.setArchived(playerId, archived)
   const response = await client().from('players').update({ archived_at: archived ? new Date().toISOString() : null }).eq('id', playerId)
   if (response.error) throw response.error
 }
@@ -262,24 +285,28 @@ export const toPlayerMatchHistoryEntries = (rows: PlayerHistoryRow[]): PlayerMat
 }).sort((one, two) => two.createdAt.localeCompare(one.createdAt) || two.id.localeCompare(one.id))
 
 export async function loadHistory(rosterId: string, offset = 0, pageSize = 20): Promise<HistoryPage> {
+  if (demo) return demo.loadHistory(rosterId, offset, pageSize)
   const response = await client().from('matches').select('id,created_at,unassigned_player_id,match_results(outcome,goal_difference),match_participants(team,ordinal,player_id,rating_offset,performance_rating,goals,players(id,name))').eq('roster_id', rosterId).eq('status', 'completed').order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + pageSize)
   if (response.error) throw response.error
   return toHistoryPage(response.data as unknown as HistoryRow[], pageSize)
 }
 
 export async function loadLatestPlayerOffsets(rosterId: string) {
+  if (demo) return demo.loadLatestPlayerOffsets(rosterId)
   const response = await client().from('matches').select('id,created_at,match_results(outcome,goal_difference),match_participants(rating_offset,performance_rating,players(id,name))').eq('roster_id', rosterId).eq('status', 'completed').order('created_at', { ascending: false }).order('id', { ascending: false })
   if (response.error) throw response.error
   return latestPlayerOffsets(toHistoryEntries(response.data as unknown as HistoryRow[]))
 }
 
 export async function loadChemistryHistory(rosterId: string) {
+  if (demo) return demo.loadChemistryHistory(rosterId)
   const response = await client().from('matches').select('match_results(outcome),match_participants(player_id,team)').eq('roster_id', rosterId).eq('status', 'completed')
   if (response.error) throw response.error
   return toChemistryHistory(response.data as ChemistryHistoryRow[])
 }
 
 export async function loadPlayerMatchHistory(rosterId: string, playerId: string) {
+  if (demo) return demo.loadPlayerMatchHistory(rosterId, playerId)
   const response = await client().from('match_participants').select('match_id,team,rating_offset,performance_rating,goals,matches!inner(created_at,roster_id,status,match_results(outcome,goal_difference))').eq('player_id', playerId).eq('matches.roster_id', rosterId).eq('matches.status', 'completed')
   if (response.error) throw response.error
   return toPlayerMatchHistoryEntries(response.data as unknown as PlayerHistoryRow[])
@@ -290,6 +317,7 @@ const participantRatings = (performanceRatings: ReadonlyMap<string, PerformanceR
   [...performanceRatings].map(([player_id, performance_rating]) => ({ player_id, performance_rating, ...optionalGoals(goals?.get(player_id)) }))
 
 export async function manageMatchHistory(matchId: string, action: 'edit' | 'delete', outcome?: HistoryEntry['outcome'], goalDifference?: number, performanceRatings?: ReadonlyMap<string, PerformanceRating>, goals?: ReadonlyMap<string, number | null>, substitutions?: readonly HistoricalSubstitution[]) {
+  if (demo) return demo.manageMatchHistory()
   const response = action === 'edit'
     ? await client().rpc(substitutions?.length ? 'replace_match_history_players_with_performance' : 'manage_match_history_with_performance', {
       p_match_id: matchId,
@@ -308,6 +336,7 @@ export async function manageMatchHistory(matchId: string, action: 'edit' | 'dele
 }
 
 export async function recordMatch(rosterId: string, teamOne: Team, teamTwo: Team, unassignedId: string | undefined, result: RecordedResult, goalDifference?: number, performanceRatings: ReadonlyMap<string, PerformanceRating> = new Map(), goals?: ReadonlyMap<string, number | null>) {
+  if (demo) return demo.recordMatch()
   const response = await client().rpc('record_match', {
     p_roster_id: rosterId,
     p_team_one: teamOne.players.map((player) => player.id),
