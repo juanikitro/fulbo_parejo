@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { layoutTeamsImage, shareTeamsImage, type TeamsImageInput } from './teamsImage'
+import { layoutTeamsImage, shareMatchImage, shareTeamsImage, type TeamsImageInput } from './teamsImage'
 
 const input: TeamsImageInput = {
   appName: 'Fulbo Parejo',
@@ -75,5 +75,33 @@ describe('shareTeamsImage', () => {
     expect(download).not.toHaveBeenCalled()
     const fail = vi.fn(async () => { throw new Error('boom') })
     expect(await shareTeamsImage(blob, 't', { share: fail, canShare: () => true, download })).toBe('downloaded')
+  })
+})
+
+describe('shareMatchImage', () => {
+  const blob = new Blob(['x'], { type: 'image/png' })
+
+  it('copies the public link first and shares the image with the link in the text', async () => {
+    const calls: string[] = []
+    const copy = vi.fn(async () => { calls.push('copy') })
+    const share = vi.fn(async () => { calls.push('share') })
+    const result = await shareMatchImage(blob, 'equipos\n\nMirá el partido: https://x/partido/1', 'https://x/partido/1', { share, canShare: () => true, copy })
+    expect(result).toEqual({ outcome: 'shared', linkCopied: true })
+    expect(calls).toEqual(['copy', 'share'])
+    expect(copy).toHaveBeenCalledWith('https://x/partido/1')
+    expect((share.mock.calls[0] as unknown as [ShareData])[0].text).toContain('https://x/partido/1')
+  })
+
+  it('still shares the image when the clipboard is unavailable', async () => {
+    const copy = vi.fn(async () => { throw new Error('denied') })
+    const result = await shareMatchImage(blob, 't', 'https://x/partido/1', { share: vi.fn(async () => {}), canShare: () => true, copy })
+    expect(result).toEqual({ outcome: 'shared', linkCopied: false })
+  })
+
+  it('does not touch the clipboard without a link', async () => {
+    const copy = vi.fn(async () => {})
+    const download = vi.fn()
+    expect(await shareMatchImage(blob, 't', undefined, { copy, download })).toEqual({ outcome: 'downloaded', linkCopied: false })
+    expect(copy).not.toHaveBeenCalled()
   })
 })

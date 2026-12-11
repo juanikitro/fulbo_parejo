@@ -23,7 +23,7 @@ function lineupCriteria(one: Player[], two: Player[]) {
     if (!standIn) return
     const rivalKeeper = primaryKeeperRating(teams[1 - side], lineups[1 - side])
     const rating = standInKeeperRating(rivalKeeper, medianRating(teams.flat().map(({ rating }) => rating)))
-    const reference = rivalKeeper === undefined ? 'mitad de tabla de la convocatoria' : `${STAND_IN_KEEPER_DISCOUNT.toFixed(2)} por debajo del arquero rival`
+    const reference = rivalKeeper === undefined ? 'mitad de tabla de la convocatoria' : `${Math.round(STAND_IN_KEEPER_DISCOUNT * 100)}% por debajo del arquero rival`
     criteria.push(`${standIn.name} ataja con su posición secundaria; para el balance cuenta como ${rating.toFixed(2)}, ${reference}.`)
   })
   const lines = outfieldLines.flatMap(([line, label]) => {

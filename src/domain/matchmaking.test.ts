@@ -16,6 +16,11 @@ const makePlayer = (id: string, rating: number, position?: Player['preferredPosi
 })
 
 describe('createMatchProposal', () => {
+  it('reports the keeperless-team compensation as a percentage of the call-up median', () => {
+    const proposal = createMatchProposal([makePlayer('a', 40), makePlayer('b', 50), makePlayer('c', 60), makePlayer('d', 70)])
+    expect(proposal.goalkeeperCompensation).toBeCloseTo(55 * 0.08)
+  })
+
   it('uses a secondary goalkeeper for the other side when only one primary is available', () => {
     const reserve = { ...makePlayer('reserve', 9, 'DFC'), secondaryPosition: 'PO' as const }
     const proposal = createMatchProposal([reserve, makePlayer('first', 2, 'PO'), makePlayer('a', 5, 'DFC'), makePlayer('b', 6)])

@@ -50,8 +50,13 @@ describe('assignLineups', () => {
 })
 
 describe('stand-in keeper rating', () => {
-  it('rates a stand-in just below the opposing primary keeper', () => {
-    expect(standInKeeperRating(6, 7)).toBe(5.5)
+  it('rates a stand-in a fixed percentage below the opposing primary keeper', () => {
+    expect(standInKeeperRating(6, 7)).toBeCloseTo(5.4)
+  })
+
+  it('applies the same relative discount on any rating scale', () => {
+    expect(standInKeeperRating(60, 70)).toBeCloseTo(54)
+    expect(standInKeeperRating(53.28, 50)).toBeCloseTo(47.952)
   })
 
   it('falls back to the call-up median when the opponent has no primary keeper', () => {
