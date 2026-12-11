@@ -23,10 +23,10 @@ it('shows uncertainty with a certainty badge and gates the assessment on three p
   const noop = () => {}
   const two = [make('a', 1), make('b', 0.9)]
   const small = renderToStaticMarkup(<SquadTab players={two} activePlayers={two} latestOffsets={new Map()} onCreatePlayer={noop} onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} onAssessRatings={noop} />)
-  expect(small).toMatch(/<button[^>]*disabled=""[^>]*>⚖️ Reajustar medias/)
+  expect(small).toMatch(/<button[^>]*disabled=""[^>]*><span aria-hidden="true">⚖️<\/span>Reajustar medias/)
   const three = [make('a', 1), make('b', 0.9), make('c', 10)]
   const html = renderToStaticMarkup(<SquadTab players={three} activePlayers={three} latestOffsets={new Map()} onCreatePlayer={noop} onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} onAssessRatings={noop} />)
-  expect(html).not.toMatch(/disabled=""[^>]*>⚖️ Reajustar medias/)
+  expect(html).not.toMatch(/disabled=""[^>]*><span aria-hidden="true">⚖️<\/span>Reajustar medias/)
   expect(html).toContain('± 1.00')
   expect(html).toContain('Confiable')
   expect(html).toContain('Recién llegado')

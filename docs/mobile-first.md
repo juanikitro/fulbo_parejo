@@ -34,6 +34,8 @@ The whole backlog below was implemented on branch `codex/mobile-first-ux` (P0, t
 | P1 | 13, 14, 15 | [plans/2026-12-11-mobile-p1-launch-intents.md](plans/2026-12-11-mobile-p1-launch-intents.md) |
 | P2 | 16-22 (badge only, no push) | [plans/2026-12-11-mobile-p2-polish.md](plans/2026-12-11-mobile-p2-polish.md) |
 
+Later UI fixes (icon alignment, call-up tools row, stacked team cards on small phones): [plans/2026-12-11-ui-alignment-fixes.md](plans/2026-12-11-ui-alignment-fixes.md).
+
 Still open:
 
 - **Physical device pass.** Gestures were checked in Orca's browser with a mobile viewport and synthetic touch events; vibration, the native share sheet, the contact picker and wake lock need a real Android phone.

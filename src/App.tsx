@@ -1371,7 +1371,6 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
         <div className="panel-heading">
           <div><p className="eyebrow">1 · CONVOCATORIA</p><h2>¿Quiénes vinieron?</h2>
             <p className="callup-counter">👥 {selectedPlayers.length} de {active.length} del plantel{guests.length > 0 ? ` · ${selectedGuests.length} invitados` : ''}</p>
-            {canManageRatings && <button type="button" className="paste-list-trigger" aria-haspopup="dialog" disabled={saving} onClick={() => { setListImportText(undefined); setListImportOpen(true) }}><span aria-hidden="true">📋</span>Pegar lista de WhatsApp</button>}
           </div>
           <div className="callup-actions">
             <button type="button" className="make-teams-button" disabled={saving} onClick={makeTeams}>Armar equipos →</button>
@@ -1388,6 +1387,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
           proposal={match}
           onAssignmentChange={updateAssignment}
           onClear={() => { setFixedAssignments(noTeamAssignments); setAssignmentError(null); setManualSelection(null) }}
+          leadingAction={canManageRatings && <button type="button" className="callup-tool paste-list-trigger" aria-haspopup="dialog" disabled={saving} onClick={() => { setListImportText(undefined); setListImportOpen(true) }}><span aria-hidden="true">📋</span>Pegar desde WhatsApp</button>}
         />
         {assignmentError && <p className="detail-error" role="alert">{assignmentError}</p>}
         <div className="callup-groups" ref={callupRef}>{callupGroups.map((group) => <section className="callup-group" key={group.label}>
