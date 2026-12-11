@@ -4,7 +4,9 @@ import { pairChemistry, type PairChemistry } from './chemistry'
 import { noTeamAssignments, validateTeamAssignments, type TeamAssignments } from './teamAssignments'
 import { RATING_SCALE } from './elo'
 
-const GOALKEEPER_COMPENSATION = 0.4
+// A team with nobody able to keep loses this fraction of the call-up median rating.
+const GOALKEEPER_COMPENSATION = 0.08
+const keeperCompensation = (median: number) => median * GOALKEEPER_COMPENSATION
 const CHEMISTRY_WEIGHT = 0.08
 // Outweighs any rating gap but stays below the keeper-distribution penalty (100 per missing keeper).
 const GOALKEEPER_ORDER_PENALTY = 50
@@ -69,8 +71,8 @@ const lineupCache = (): LineupLookup => {
   }
 }
 
-const adjustedStrength = (players: Candidate[]) =>
-  candidateTotal(players) - (players.some(coversGoalkeeper) ? 0 : GOALKEEPER_COMPENSATION)
+const adjustedStrength = (players: Candidate[], median: number) =>
+  candidateTotal(players) - (players.some(coversGoalkeeper) ? 0 : keeperCompensation(median))
 
 const teamChemistry = (players: Candidate[], chemistry: PairChemistry) => players.reduce((score, player, index) => {
   const rosterId = player.rosterId
@@ -89,7 +91,7 @@ const score = (one: Candidate[], two: Candidate[], context: ScoreContext, chemis
   const strength = (team: Candidate[], side: 0 | 1, covered: boolean) => {
     const standIn = standIns[side]
     const keeperAdjustment = standIn ? standInKeeperRating(keeperRatings[1 - side], context.median) - standIn.rating : 0
-    return candidateTotal(team) + keeperAdjustment - (covered ? 0 : GOALKEEPER_COMPENSATION)
+    return candidateTotal(team) + keeperAdjustment - (covered ? 0 : keeperCompensation(context.median))
   }
   const strengthGap = Math.abs(strength(one, 0, oneCovered) - strength(two, 1, twoCovered))
   return strengthGap + (usePositions ? penalty : 0) + goalkeeperPenalty + goalkeeperOrderPenalty(one, two) - (teamChemistry(one, chemistry) + teamChemistry(two, chemistry)) * CHEMISTRY_WEIGHT
@@ -128,7 +130,7 @@ const splitEven = <T extends Candidate>(players: T[], chemistry: PairChemistry, 
   for (const player of remaining) {
     if (one.length === targetSize) two.push(player)
     else if (two.length === targetSize) one.push(player)
-    else if (adjustedStrength(one) <= adjustedStrength(two)) one.push(player)
+    else if (adjustedStrength(one, targets.median) <= adjustedStrength(two, targets.median)) one.push(player)
     else two.push(player)
   }
 
@@ -233,7 +235,7 @@ export function createMatchProposal(players: Player[], chemistry: PairChemistry 
     teamTwo,
     unassigned: best.unassigned?.value,
     balanceGap: Math.abs(teamOne.operationalRating - teamTwo.operationalRating),
-    goalkeeperCompensation: GOALKEEPER_COMPENSATION,
+    goalkeeperCompensation: keeperCompensation(medianRating(active.map(({ rating }) => rating))),
     positionPenalty: lineups(best.one, best.two).penalty,
     ...(optimizationEvidence ? { optimizationEvidence } : {}),
   }

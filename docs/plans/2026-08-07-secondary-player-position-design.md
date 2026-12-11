@@ -78,11 +78,21 @@ y añade una selección amplia de motivos deportivos y de personalidad, incluido
 - **Arquero suplente**: si un equipo no tiene arquero primario, ataja quien
   tenga `PO` como secundaria (el que menos desarma las líneas; ante empate, el
   de menor media). Para el balance no cuenta con su media de campo sino con:
-  - la media del arquero primario rival menos 0,5, o
+  - la media del arquero primario rival menos un 10% (`STAND_IN_KEEPER_DISCOUNT`
+    en `src/domain/lineup.ts`), o
   - la mediana de la convocatoria (mitad de tabla) si el rival no tiene
     arquero primario.
   La media operativa mostrada de cada equipo no cambia; la explicación del
   armado indica el valor usado.
+- **Porcentajes en vez de puntos fijos** (2026-12-11): el descuento del
+  suplente era 0,5 puntos y la compensación del equipo sin nadie que ataje era
+  0,4. Eran valores de la escala de 10 que quedaron sin escalar al pasar a 100,
+  donde casi no pesaban. Ahora son relativos: el suplente vale un 10% menos que
+  el arquero rival (un arquero de campo suele atajar peor) y el equipo sin
+  arquero pierde el 8% de la mediana de la convocatoria
+  (`GOALKEEPER_COMPENSATION` en `src/domain/matchmaking.ts`). Con medias de
+  mitad de tabla equivalen a unos 5 y 4 puntos, y se adaptan solos a cualquier
+  escala. La regla de orden de medias sigue comparando medias operativas.
 - **Orden de medias por arquero** (2026-12-11): cada equipo tiene un nivel de
   arquero: principal, sólo secundario o ninguno. Si los niveles difieren, el
   equipo con peor nivel debe terminar con media estrictamente mayor (sin
