@@ -64,7 +64,7 @@ export function guestPlayersFromNames(names: readonly string[], roster: readonly
     const slot = roster.length + index
     return {
       name, baseRating: mean, learnedRating: mean, eloSeed: mean, priorSd: sd, ratingSd: sd,
-      icon: playerIcons[(slot * 7) % playerIcons.length]!, color: playerColors[slot % playerColors.length]!,
+      icon: playerIcons[slot % 8]!, color: playerColors[slot % playerColors.length]!,
     }
   })
 }

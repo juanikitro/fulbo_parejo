@@ -41,8 +41,8 @@ export default function GuestImportGate({ userId, guest, onDone }: { userId: str
       setExisting(hasRosters)
       if (hasRosters) setState({ step: 'ask' })
       else await importNow(false)
-    } catch (error) {
-      if (live.current) setState({ step: 'failed', error: reason(error) })
+    } catch {
+      if (live.current) setState({ step: 'failed', error: 'No pudimos conectarnos con tu cuenta. Revisá tu conexión.' })
     }
   }, [importNow, userId])
 

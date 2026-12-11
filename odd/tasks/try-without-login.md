@@ -24,11 +24,11 @@ Assumptions (taken autonomously, recorded in L2):
 
 | ID | Specs | Route | Status | Evidence |
 |---|---|---|---|---|
-| T1 | S4, S5, S6 | inline | todo | guest local repository + runtime repository selection + tests |
-| T2 | S3, S6 | inline | todo | migration plan/journal/runner + repository import + unit tests + SQL contract test |
-| T3 | S1, S2, S4 | inline | todo | landing CTA, guest app shell, quick start, login gate, banner |
-| T4 | S3 | inline | todo | post-login import gate UI (auto / ask / failure + retry) |
-| T5 | all | inline | todo | docs, full test + build, screenshots |
+| T1 | S4, S5, S6 | inline | done | RED: modules missing; GREEN 14 tests · ddbc3ad |
+| T2 | S3, S6 | inline | done | RED: module missing; GREEN unit + SQL suite on PG17 · b575dd0 |
+| T3 | S1, S2, S4 | inline | done | render tests + browser journey · 9eddbb3 |
+| T4 | S3 | inline | done | failure screen in browser; ask screen render test only · 9eddbb3 + docs commit |
+| T5 | all | inline | done | 273 tests, build OK, 12 screenshots · docs commit |
 
 Route evidence: one feature with dependent units sharing `App.tsx`; no Writer-trigger reason (no parallel independent units), so the planner writes inline.
 
@@ -36,3 +36,4 @@ Route evidence: one feature with dependent units sharing `App.tsx`; no Writer-tr
 
 - **L1** (2026-12-11, user, verbatim) "Probar sin login en producción: El modo demo ya existe (`src/lib/demoRepository.ts`), pero solo funciona en desarrollo. Se podría dejar armar el primer plantel sin cuenta y pedir login recién al guardar un resultado o compartir. Por qué crece: el login antes de ver valor es donde más usuarios se pierden." Plus: "sobre 4. empeza su planificacion".
 - **L2** (2026-12-11) Exploration: `repository.ts` picks the local backend once at import (`const demo = supabase ? null : createDemoRepository()`); `App` shows the landing whenever there is no session. Plan: make the local backend switchable at runtime for guest mode, reuse `createDemoRepository` with a separate storage key and an empty seed, gate value actions in `AuthenticatedApp`, import after login with a persisted journal. Assumptions A1–A5 above. Docker bind mounts fail on this host (`mkdir /run/desktop/mnt/host/c/Users/...: file exists`), so Node runs natively; Postgres runs in Docker fed over stdin.
+- **L3** (2026-12-11) Done. Risk: item 2 (security: guest mode must never reach Supabase; import relies on existing RLS — pinned by unit tests on routing and the SQL suite with denial cases) and item 3 (shared `repository.ts` local-backend switch; dev demo kept, pinned by `repository.devdemo.test.ts`). No migration. Orca mobile emulation dropped trusted taps on every control, so mobile screenshots used synthetic clicks. Not verified: real Google login + successful import against real Supabase; ask-screen only render-tested.

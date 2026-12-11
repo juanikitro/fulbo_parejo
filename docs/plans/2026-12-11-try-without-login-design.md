@@ -38,12 +38,14 @@ Per player: name, base rating as initial rating (`learned = elo_seed = base`), p
 
 ## Verification
 
-- Vitest: guest repository (empty seed, sample load, clear, isolation from the dev demo key), backend selection (guest → no Supabase call; off → Supabase), import mapping, journal reuse, idempotent retry after a failure, data cleared only after success, different account → new journal.
-- SQL (`supabase/tests/guest_roster_import.sql`, Postgres 17 with the full migration chain): owner inserts roster and players with client ids twice without duplicates; another account cannot insert into that roster or as that owner; `anon` cannot insert.
-- Browser: landing, guest quick start, sample roster, teams and board, login prompt, import failure screen; desktop and mobile.
+- Vitest (`npm run test`, 273 tests): guest repository (empty seed, sample on the 0-100 scale, clear, isolation from the dev demo key), backend selection (guest → no Supabase call; off → Supabase; dev demo cannot be replaced), quick-add parsing, import mapping, journal reuse per account, idempotent retry after a lost response, local data cleared only after success, `importGuestRoster` writes and read-back checks, render tests of the landing, banner, quick start and import screen.
+- SQL (`supabase/tests/guest_roster_import.sql`): run on a disposable `postgres:17-alpine` after `infra/test/roster-roles/bootstrap.sql` and every migration (each wrapped in `begin; … commit;`, the admin-metrics seed id replaced as in `infra/test/release-e2e/checks.mjs`), feeding SQL over `docker exec -i … psql`. It passes together with `guest_match_results.sql` and `bayesian_ratings.sql`. There is no RED step: it pins existing behaviour that the client now relies on. Finding while writing it: another account reusing a taken player id is **denied** by RLS (the proposed row is checked before the conflict), not silently ignored.
+- Browser (Orca, local dev server with a Supabase URL that does not answer, so the app behaves as production without a session): landing, guest quick start, quick add (duplicates and list bullets dropped), sample roster, balanced teams and board, login prompt from **Ganó Claro**, 🔗 and **Guardar en mi cuenta**, keyboard (focus starts on Google, Tab reaches "Seguir probando", Escape closes and returns focus). Network log in guest mode: 70 local requests, none to the Supabase host; no console errors. Import failure screen reached with a simulated session: local data intact, **Reintentar** offered. Desktop 1440 and mobile 390.
+- Not exercised in a browser: a real Google login and a successful import against a real Supabase (no local auth stack), and the "Ya tenés planteles" question screen (covered by a render test only).
 
 ## Limitations
 
 - The match being built when the visitor hits the login prompt (teams, result draft) is not carried across the Google redirect; the roster is.
 - The local roster lives in one browser. Clearing site data loses it, as with any local-only data.
+- On mobile emulation in Orca's browser, trusted taps did not reach any control (existing ones included); screenshots there used synthetic clicks. Real devices were not tested.
 - If a retry happens from another device, that device has no journal and cannot finish the import; the roster may stay partially imported until the original browser retries.
