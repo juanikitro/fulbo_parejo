@@ -40,6 +40,8 @@ describe('matchListName', () => {
     const match = matchListName('Juan P.', roster)
     expect(match.kind === 'similar' && match.candidates[0]).toMatchObject({ playerId: 'perez', reason: 'initial' })
     expect(ids('Juan G.')).toEqual(['juan', 'juani'])
+    const reversed = matchListName('J. Pérez', roster)
+    expect(reversed.kind === 'similar' && reversed.candidates[0]).toMatchObject({ playerId: 'perez', reason: 'initial' })
   })
 
   it('catches small typos', () => {
@@ -68,6 +70,11 @@ const decisions = (rows: ReviewRow[]) => rows.map(({ entry, decision }) => [entr
 describe('buildReview defaults', () => {
   it('selects exact matches, asks about similar ones and proposes creating unknown ones', () => {
     expect(decisions(review('1. Juan\n2. Nico\n3. Bartolomé'))).toEqual([['Juan', 'player'], ['Nico', 'pending'], ['Bartolomé', 'create']])
+  })
+
+  it('suggests goalkeeper for a new player whose note says so', () => {
+    const rows = review('1. Bartolomé (arquero)\n2. Ramiro - va al arco\n3. Ezequiel (llega tarde)')
+    expect(rows.map(({ decision }) => decision.kind === 'create' && decision.position)).toEqual(['PO', 'PO', ''])
   })
 
   it('ignores reserves, dropped players and duplicates, and makes +1s guests', () => {

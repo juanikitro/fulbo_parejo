@@ -118,12 +118,14 @@ export function matchListName(name: string, players: readonly RosterName[]): Lis
   return candidates.length ? { kind: 'similar', candidates } : { kind: 'unknown' }
 }
 
+const goalkeeperNote = /\b(?:arquero|arco|portero|golero|al arco)\b/
+
 const defaultDecision = (entry: ListEntry, match: ListMatch): ListDecision => {
   if (entry.duplicateOf || entry.section !== 'main') return { kind: 'ignore' }
   if (entry.plusOneOf) return { kind: 'guest', name: entry.name }
   if (match.kind === 'exact') return { kind: 'player', playerId: match.playerId }
   if (match.kind === 'similar') return { kind: 'pending' }
-  return { kind: 'create', name: entry.name, rating: '', position: '' }
+  return { kind: 'create', name: entry.name, rating: '', position: goalkeeperNote.test(normalizePlayerName(entry.note ?? '')) ? 'PO' : '' }
 }
 
 /** Rows in list order with their default decision. `players` should be the active roster only. */

@@ -31,6 +31,10 @@ describe('parseWhatsAppList', () => {
     ])
   })
 
+  it('keeps the dot of a trailing initial', () => {
+    expect(names('1. Juan P.\n2. Juan P. (arquero)\n3. Pedro.')).toEqual(['Juan P.', 'Juan P.', 'Pedro'])
+  })
+
   it('keeps accents and compound names, and tidies all-lowercase or shouted names', () => {
     expect(names('1. josé maría\n2. NICOLÁS\n3. Juan Pablo\n4. De la Fuente')).toEqual(['José María', 'Nicolás', 'Juan Pablo', 'De la Fuente'])
   })

@@ -78,6 +78,8 @@ function cleanName(text: string): Cleaned {
     rest = rest.slice(0, separator.index)
   }
   rest = rest.replace(/^@/, '').replace(/\s+/g, ' ').replace(/^[\s.,;:!?¡¿\-–—'"]+|[\s.,;:!?¡¿\-–—'"]+$/g, '').trim()
+  // Keep the dot of a trailing initial ("Juan P."), it is part of how people write it.
+  if (/\s\p{L}$/u.test(rest) && /\s\p{L}\.(?:[\s,;:!?)\]]|$)/u.test(text)) rest += '.'
   if (!rest && !notes.length) return { empty: true }
   if (!/\p{L}/u.test(rest) || rest.length > listNameMaxLength) return { unreadable: true }
   return { name: tidyCase(rest), note: notes.length ? notes.join(' · ') : undefined, plusOnes: Math.min(plusOnes, maxPlusOnes), out }
