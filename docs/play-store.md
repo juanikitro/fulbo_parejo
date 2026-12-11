@@ -92,7 +92,9 @@ modifica nada.
    y tu keystore pasa a ser la clave de **subida**.
 5. **Huellas en assetlinks.** En Play Console, Test and release > App integrity > App signing,
    copiá el SHA-256 del *App signing key certificate* (y el de la *upload key certificate*).
-   Pegalos en `public/.well-known/assetlinks.json` y **desplegá la web antes de publicar**.
+   Escribilos con `node infra/android/assetlinks.mjs <sha256-app-signing> <sha256-upload>`
+   (acepta el formato de Play Console o de keytool, valida y genera `public/.well-known/assetlinks.json`)
+   y **desplegá la web antes de publicar**.
    Para ver la huella de tu keystore:
    `keytool -list -v -keystore upload.jks -alias upload` (línea `SHA256:`).
 6. **Verificar** el vínculo con el tester de Google:
