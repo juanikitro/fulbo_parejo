@@ -26,3 +26,10 @@ export async function signOut() {
   const { error } = await supabase.auth.signOut()
   if (error) throw error
 }
+
+// After the account is deleted the server no longer knows the session: only clear it on this device.
+export async function clearLocalSession() {
+  if (!supabase) return
+  const { error } = await supabase.auth.signOut({ scope: 'local' })
+  if (error) throw error
+}

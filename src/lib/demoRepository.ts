@@ -120,5 +120,7 @@ export function createDemoRepository(storage: DemoStorage = browserStorage()) {
     updateRosterAccessRole: unavailable,
     removeRosterAccess: unavailable,
     transferRosterOwnership: unavailable,
+    loadAccountDeletionPreview: unavailable,
+    deleteMyAccount: unavailable,
   }
 }

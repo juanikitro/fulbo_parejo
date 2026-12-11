@@ -5,6 +5,7 @@ import type { PerformanceRating, RecordedResult } from '../domain/elo'
 import type { HistoricalSubstitution } from '../domain/historySubstitutions'
 import type { ProposalPlayer } from '../domain/matchProposalContract'
 import type { RosterAccessEntry, RosterRole } from './rosterAccess'
+import { ACCOUNT_DELETION_WORD, toAccountDeletionPreview, type AccountDeletionPreviewEntry, type AccountDeletionPreviewRow } from './accountDeletion'
 import { createDemoRepository } from './demoRepository'
 import { supabase } from './supabase'
 
@@ -176,6 +177,19 @@ export async function removeRosterAccess(rosterId: string, userId: string) {
 export async function transferRosterOwnership(rosterId: string, userId: string) {
   if (demo) return demo.transferRosterOwnership(rosterId, userId)
   const response = await client().rpc('transfer_roster_ownership', { p_roster_id: rosterId, p_new_owner_id: userId })
+  if (response.error) throw response.error
+}
+
+export async function loadAccountDeletionPreview(): Promise<AccountDeletionPreviewEntry[]> {
+  if (demo) return demo.loadAccountDeletionPreview()
+  const response = await client().rpc('account_deletion_preview')
+  if (response.error) throw response.error
+  return toAccountDeletionPreview((response.data ?? []) as AccountDeletionPreviewRow[])
+}
+
+export async function deleteMyAccount() {
+  if (demo) return demo.deleteMyAccount()
+  const response = await client().rpc('delete_my_account', { p_confirmation: ACCOUNT_DELETION_WORD })
   if (response.error) throw response.error
 }
 
