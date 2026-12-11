@@ -18,7 +18,7 @@ All filters combine with AND. When any filter is active the list shows `Mostrand
 
 ## How it works
 
-- `src/domain/squadFilter.ts`: pure `filterSquad(players, filters, latestOffsets)`, `defaultSquadFilters` and `isFiltering`. The certainty scale is inferred from the whole active roster, not the filtered subset, so badges and filters agree.
+- `src/domain/squadFilter.ts`: pure `filterSquad(players, filters, latestOffsets)`, `defaultSquadFilters` and `isFiltering`. Certainty uses the same fixed `RATING_SCALE` as the card badge, so badges and filters agree.
 - `src/views/SquadTab.tsx`: holds the filter state in memory and renders the controls. Card subtitles now show the secondary position (`DFC · Defensor central / MC`) so a position match is visible.
 
 ## Verification and limits

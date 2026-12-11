@@ -7,6 +7,10 @@ COPY src ./src
 COPY public ./public
 # src/lib/apiCors.test.ts checks the API gateway CORS allow-list against the headers the client sends.
 COPY infra/railway/Caddyfile.api ./infra/railway/Caddyfile.api
+# src/lib/assetLinksFingerprints.test.ts checks the Play fingerprint writer for public/.well-known/assetlinks.json.
+COPY infra/android/assetlinks.mjs ./infra/android/assetlinks.mjs
+# src/lib/manifest.test.ts checks the TWA shortcuts, share target and colours against the web manifest.
+COPY android/twa-manifest.json ./android/twa-manifest.json
 ARG VITE_SUPABASE_URL
 ARG VITE_SUPABASE_PUBLISHABLE_KEY
 ARG VITE_SITE_URL

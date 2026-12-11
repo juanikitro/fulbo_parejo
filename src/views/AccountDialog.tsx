@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSheet } from '../lib/sheetGestures'
 import { ACCOUNT_DELETION_WORD, canConfirmAccountDeletion, describeDeletionOutcome, type AccountDeletionPreviewEntry } from '../lib/accountDeletion'
 import './account.css'
 
@@ -29,6 +30,7 @@ export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, o
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const locked = busy || deleting
   onCloseRef.current = locked ? () => undefined : onClose
+  useSheet(() => locked ? false : onClose(), dialogRef)
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -69,6 +71,7 @@ export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, o
 
   return <div className="modal-backdrop" onMouseDown={() => { if (view === 'menu') onCloseRef.current() }}>
     <section className="result-modal account-dialog" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="account-dialog-title" aria-busy={locked} onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepFocusInDialog}>
+      <div className="sheet-grab" aria-hidden="true" />
       <div className="form-heading"><div><p className="eyebrow">TU CUENTA</p><h2 id="account-dialog-title">{view === 'menu' ? 'Cuenta' : 'Borrar cuenta'}</h2></div><button ref={closeButtonRef} type="button" aria-label="Cerrar ventana de cuenta" disabled={locked} onClick={onClose}>×</button></div>
       {view === 'menu' ? <div className="account-menu">
         <button type="button" className="save-player" disabled={locked} onClick={onSignOut}>Cerrar sesión</button>

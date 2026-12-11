@@ -1,4 +1,4 @@
-import { inferRatingScale } from './elo'
+import { RATING_SCALE } from './elo'
 import { certaintyLevel } from './initialRating'
 import { operationalRating, positionLine, positions, type Player, type Position, type PositionLine } from './types'
 
@@ -52,7 +52,6 @@ const positionRank = (player: Player) =>
   player.preferredPosition ? positions.indexOf(player.preferredPosition) : positions.length
 
 export function filterSquad(players: readonly Player[], filters: SquadFilters, latestOffsets: ReadonlyMap<string, number>) {
-  const scale = inferRatingScale(players)
   const query = normalize(filters.query)
   const min = parseBound(filters.minRating)
   const max = parseBound(filters.maxRating)
@@ -69,7 +68,7 @@ export function filterSquad(players: readonly Player[], filters: SquadFilters, l
   return players
     .filter((player) => {
       const rating = operationalRating(player)
-      const certainty = player.ratingSd === undefined ? 'unknown' : certaintyLevel(player.ratingSd, scale)
+      const certainty = player.ratingSd === undefined ? 'unknown' : certaintyLevel(player.ratingSd, RATING_SCALE)
       return (!query || normalize(player.name).includes(query))
         && matchesPosition(player, filters.position)
         && (filters.certainty === 'all' || filters.certainty === certainty)

@@ -17,6 +17,12 @@
         header /.well-known/assetlinks.json Content-Type "application/json"
         file_server
     }
+    # The public match page shares the app bundle but carries its own share tags.
+    @publicMatch path /partido /partido/*
+    handle @publicMatch {
+        rewrite * /partido.html
+        file_server
+    }
     handle {
         try_files {path} /index.html
         file_server

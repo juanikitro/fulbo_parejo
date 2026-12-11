@@ -22,3 +22,13 @@ it('shows no guest line for roster-only matches', () => {
   expect(render([entry([])])).not.toContain('Invitados')
   expect(render([entry()])).not.toContain('Invitados')
 })
+
+it('offers swipe actions but not for a match being saved', () => {
+  const open = render([entry()])
+  expect(open).toContain('aria-label="Editar partido"')
+  expect(open).toContain('aria-label="Borrar partido"')
+  expect(open).toMatch(/swipe-action-danger[^>]*>Borrar</)
+  expect(open).not.toMatch(/disabled=""[^>]*swipe-action/)
+  const saving = renderToStaticMarkup(<HistoryTab history={[entry()]} saving hasMore={false} loadingMore={false} onEdit={() => {}} onDelete={() => {}} onLoadMore={() => {}} />)
+  expect(saving).toMatch(/disabled=""[^>]*swipe-action-danger[^>]*>Borrar</)
+})

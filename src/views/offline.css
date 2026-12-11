@@ -1,0 +1,24 @@
+/* Offline banner: read-only notice mounted next to <App /> (Play Store TWA has no browser error page). */
+.offline-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  padding: calc(env(safe-area-inset-top, 0px) + 8px) 16px 8px;
+  background: var(--fp-ink, #132019);
+  color: var(--fp-on-brand, #fbf7ea);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  box-shadow: var(--fp-shadow-md);
+  animation: offline-banner-in var(--fp-base, .28s) var(--fp-ease, ease-out);
+}
+@keyframes offline-banner-in {
+  from { transform: translateY(-100%); }
+  to { transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .offline-banner { animation: none; }
+}

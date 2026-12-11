@@ -25,7 +25,7 @@ export default function MatchGuestEditor({ guests, selected, onAdd, onToggle, on
     }}>
       <label htmlFor={inputId}>Nombre del invitado</label>
       <div className="match-guest-fields">
-        <input id={inputId} value={name} maxLength={guestNameMaxLength} onChange={(event) => setName(event.target.value)} />
+        <input id={inputId} autoComplete="off" autoCapitalize="words" enterKeyHint="done" value={name} maxLength={guestNameMaxLength} onChange={(event) => setName(event.target.value)} />
         <button type="submit" disabled={!name.trim()}>Agregar</button>
       </div>
     </form></>}

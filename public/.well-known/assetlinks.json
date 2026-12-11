@@ -1,11 +1,14 @@
 [
   {
-    "relation": ["delegate_permission/common.handle_all_urls"],
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
     "target": {
       "namespace": "android_app",
       "package_name": "com.juanikitro.fulboparejo",
       "sha256_cert_fingerprints": [
-        "REPLACE_WITH_PLAY_APP_SIGNING_SHA256_FINGERPRINT"
+        "84:A8:2F:9E:9D:28:E2:15:BC:97:D4:10:20:10:EB:6D:D5:C7:94:7C:F2:74:DB:33:02:69:51:DF:5E:1A:C4:86",
+        "0A:98:A5:64:ED:B5:FD:7D:EF:73:15:08:9B:73:CB:DD:DB:6E:07:EE:E6:3C:7E:CE:96:A0:65:83:D4:0B:EF:7C"
       ]
     }
   }

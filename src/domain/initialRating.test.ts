@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { assessmentSd, certaintyLabel, certaintyLevel, defaultPriorSd, parseInitialRating, priorFromAnchors, priorFromNumber, priorFromVotes, requestedBaseRating, resolvePrior } from './initialRating'
 
-it('validates the stored base scale without treating an empty draft as zero', () => {
+it('validates the 1-100 scale without treating an empty draft as zero', () => {
   expect(parseInitialRating('')).toBeNull()
   expect(parseInitialRating('101')).toBeNull()
   expect(parseInitialRating('-1')).toBeNull()
-  expect(parseInitialRating('0')).toBe(0)
+  expect(parseInitialRating('0')).toBeNull()
+  expect(parseInitialRating('1')).toBe(1)
+  expect(parseInitialRating('100')).toBe(100)
   expect(parseInitialRating('8.25')).toBe(8.25)
 })
 

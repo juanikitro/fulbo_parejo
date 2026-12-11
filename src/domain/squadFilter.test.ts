@@ -7,9 +7,9 @@ const player = (overrides: Partial<Player> & Pick<Player, 'id' | 'name'>): Playe
 })
 
 const roster: Player[] = [
-  player({ id: 'ana', name: 'Ana Núñez', learnedRating: 8, preferredPosition: 'PO', ratingSd: 0.2 }),
-  player({ id: 'bea', name: 'Bea', learnedRating: 6, preferredPosition: 'DFC', secondaryPosition: 'MC', ratingSd: 0.6 }),
-  player({ id: 'caro', name: 'Caro', learnedRating: 9, preferredPosition: 'DC', ratingSd: 1.2 }),
+  player({ id: 'ana', name: 'Ana Núñez', learnedRating: 8, preferredPosition: 'PO', ratingSd: 2 }),
+  player({ id: 'bea', name: 'Bea', learnedRating: 6, preferredPosition: 'DFC', secondaryPosition: 'MC', ratingSd: 6 }),
+  player({ id: 'caro', name: 'Caro', learnedRating: 9, preferredPosition: 'DC', ratingSd: 12 }),
   player({ id: 'dani', name: 'Dani', learnedRating: 5 }),
 ]
 const offsets = new Map([['ana', 0.4], ['bea', -0.3]])
