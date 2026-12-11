@@ -11,6 +11,9 @@
         X-Content-Type-Options "nosniff"
         Permissions-Policy "camera=(), geolocation=(), microphone=()"
     }
+    # The public match page shares the app bundle but carries its own share tags.
+    @publicMatch path /partido /partido/*
+    rewrite @publicMatch /partido.html
     try_files {path} /index.html
     file_server
 }

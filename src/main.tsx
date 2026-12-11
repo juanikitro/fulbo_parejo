@@ -1,6 +1,7 @@
-import { StrictMode } from 'react'
+import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+import { publicMatchToken } from './lib/publicMatchRoute'
 // Self-hosted brand fonts: the production CSP only allows same-origin fonts and styles.
 import '@fontsource/manrope/500.css'
 import '@fontsource/manrope/600.css'
@@ -20,4 +21,10 @@ if (window.isSecureContext && 'serviceWorker' in navigator) {
   else window.addEventListener('load', register, { once: true })
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
+// /partido/<token> is the login-free public match page; it never mounts the private app.
+const PublicMatchPage = lazy(() => import('./views/PublicMatchPage'))
+const publicToken = publicMatchToken(window.location.pathname)
+
+createRoot(document.getElementById('root')!).render(<StrictMode>{publicToken === null
+  ? <App />
+  : <Suspense fallback={null}><PublicMatchPage token={publicToken} /></Suspense>}</StrictMode>)

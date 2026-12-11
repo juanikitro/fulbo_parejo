@@ -9,6 +9,7 @@ import { assignLineups } from './domain/lineup'
 import { planGuestMatch as defaultGuestMatchPlanner, projectDraftShare } from './domain/matchFlow'
 import { addMatchGuest, canRecordMatchProposal, createGuestMatchProposal, type GuestMatchPlanner, type GuestMatchProposal, type MatchGuest } from './domain/matchGuests'
 import { describeMatchProposal } from './domain/matchmakingExplanation'
+import { formatMatchHeader, type MatchDetails } from './domain/publicMatch'
 import { noTeamAssignments, swapDraftPlayers, TeamAssignmentError, type DraftTeam, type TeamAssignments } from './domain/teamAssignments'
 import { TeamAssignmentControls } from './views/TeamAssignmentControls'
 import HistorySubstitutions from './views/HistorySubstitutions'
@@ -28,6 +29,7 @@ import RosterAccessDialog from './views/RosterAccessDialog'
 import RosterNameEditor from './views/RosterNameEditor'
 import RosterSwitcher, { RosterSwitchConfirm } from './views/RosterSwitcher'
 import MatchGuestEditor from './views/MatchGuestEditor'
+import { emptyMatchDetails, MatchDetailsFields, PublicMatchLink } from './views/PublicMatchShare'
 import { PositionPicker } from './views/PositionPicker'
 import InstallPrompt, { InstallAppButton, useInstallPrompt } from './views/InstallPrompt'
 import { signInWithGoogle, signOut, supabase } from './lib/supabase'
@@ -316,10 +318,13 @@ async function shareMatch(teamOne: PitchTeam, teamTwo: PitchTeam, options: {
   rosterName?: string
   latestOffsets?: ReadonlyMap<string, number>
   unassigned?: PitchPlayer
+  header?: string
 }) {
+  // The optional venue/time line sits under the title and pushes the rest down.
+  const headerOffset = options.header ? 46 : 0
   const rosterHeight = Math.max(teamOne.players.length, teamTwo.players.length) * 36
-  const pitchTop = 286 + rosterHeight + (options.unassigned ? 32 : 0)
-  const text = formatMatchShareText(teamOne, teamTwo, options.unassigned)
+  const pitchTop = 286 + headerOffset + rosterHeight + (options.unassigned ? 32 : 0)
+  const text = formatMatchShareText(teamOne, teamTwo, options.unassigned, { header: options.header })
   const canvas = document.createElement('canvas'); canvas.width = 1080; canvas.height = pitchTop + 760
   const context = canvas.getContext('2d')
   if (!context) { await navigator.clipboard?.writeText(text); return }
@@ -332,6 +337,7 @@ async function shareMatch(teamOne: PitchTeam, teamTwo: PitchTeam, options: {
   context.fillStyle = '#ef4444'; context.fillText('Parejo', wordmarkLeft + fulboWidth, 80)
   context.fillStyle = '#c9d7bf'; context.font = '700 24px Manrope, system-ui'; context.textAlign = 'center'
   context.fillText(formatMatchShareTitle(options.rosterName), 540, 120, 940)
+  if (options.header) { context.fillStyle = '#f2b13f'; context.font = '800 30px Manrope, system-ui'; context.fillText(options.header, 540, 162, 940) }
   const drawPitch = (team: PitchTeam, opponent: PitchTeam, left: number, accent: string) => {
     const top = pitchTop; const size = 400
     context.fillStyle = '#20744b'; context.fillRect(left, top, size, 690)
@@ -351,7 +357,7 @@ async function shareMatch(teamOne: PitchTeam, teamTwo: PitchTeam, options: {
   const drawRoster = (team: PitchTeam, left: number) => {
     context.textAlign = 'left'; context.fillStyle = '#fff5d6'; context.font = '800 26px Manrope, system-ui'
     team.players.forEach((player, index) => {
-      const y = 164 + index * 36
+      const y = 164 + headerOffset + index * 36
       const label = `• ${formatSharedPlayerName(player)}`
       const movement = player.kind === 'guest' ? null : formatShareMovement(options.latestOffsets?.get(player.id))
       context.fillStyle = '#fff5d6'; context.fillText(label, left, y, movement ? 300 : 400)
@@ -365,7 +371,7 @@ async function shareMatch(teamOne: PitchTeam, teamTwo: PitchTeam, options: {
   drawRoster(teamOne, 70); drawRoster(teamTwo, 610)
   if (options.unassigned) {
     context.fillStyle = '#fff5d6'; context.font = '800 24px Manrope, system-ui'
-    context.fillText(`Sin asignar: ${formatSharedPlayerName(options.unassigned)}`, 540, 164 + rosterHeight, 940)
+    context.fillText(`Sin asignar: ${formatSharedPlayerName(options.unassigned)}`, 540, 164 + headerOffset + rosterHeight, 940)
   }
   drawPitch(teamOne, teamTwo, 70, '#ffb36e'); drawPitch(teamTwo, teamOne, 610, '#9dc4ff')
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
@@ -554,6 +560,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const [guests, setGuests] = useState<MatchGuest[]>([])
   const [guestProposal, setGuestProposal] = useState<GuestMatchProposal | null>(null)
   const [teamSwapOpen, setTeamSwapOpen] = useState(false)
+  const [matchDetails, setMatchDetails] = useState<MatchDetails>(emptyMatchDetails)
   const [proposal, setProposal] = useState<MatchProposal | null>(null)
   const [balancedProposal, setBalancedProposal] = useState<MatchProposal | null>(null)
   const [customMode, setCustomMode] = useState(false)
@@ -846,6 +853,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       rosterName,
       latestOffsets: officialProposal ? latestOffsets : undefined,
       unassigned: officialProposal ? undefined : display.unassigned,
+      header: formatMatchHeader(matchDetails),
     }).catch(() => setMessage('No se pudo compartir el partido.'))
   }
   const swapDirectly = (oneId: string, twoId: string) => {
@@ -1190,7 +1198,9 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
         {match.unassigned && <p className="unassigned">Sin asignar: <strong>{formatSharedPlayerName(match.unassigned)}</strong></p>}
         <section className="panel pitch-panel">
           <div className="panel-heading"><div><p className="eyebrow">2 · PIZARRA</p><h2>Cancha del partido</h2></div><button type="button" onClick={shareProposal}>Compartir ↗</button></div>
+          <MatchDetailsFields details={matchDetails} onChange={setMatchDetails} />
           <div className="pitches"><Pitch team={match.teamOne} opponent={match.teamTwo} /><Pitch team={match.teamTwo} opponent={match.teamOne} /></div>
+          {canManageRatings && rosterId && <PublicMatchLink rosterId={rosterId} match={match} chemistryPairs={chemistryPairs} details={matchDetails} onMessage={setMessage} />}
         </section>
         {canManageRatings && <section className="panel result"><p className="eyebrow">3 · RESULTADO</p>
           {recordableMatch ? <>
