@@ -149,7 +149,8 @@ def main():
         recovered = AESGCM(key).decrypt(downloaded[8:20], downloaded[20:], downloaded[:8])
         if recovered != plaintext:
             raise RuntimeError("Backup decrypt verification failed")
-        print(json.dumps({"event": "ENCRYPTED_BACKUP_ROUNDTRIP_OK", "key": object_key,
+        print(json.dumps({"message": "ENCRYPTED_BACKUP_ROUNDTRIP_OK", "event": "ENCRYPTED_BACKUP_ROUNDTRIP_OK",
+                          "key": object_key,
                           "bytes": len(encrypted), "sha256": digest,
                           "phase": manifest["phase"], "database_restore_tested": False}), flush=True)
         if scheduled:

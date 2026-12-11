@@ -3,6 +3,7 @@
 import base64
 from contextlib import redirect_stdout
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -101,6 +102,12 @@ class BackupTests(unittest.TestCase):
             ("pg_restore", "disable"), ("pg_dumpall", "disable"),
         ])
         self.assertIn("ENCRYPTED_BACKUP_ROUNDTRIP_OK", self.output.getvalue())
+        # Railway renders a JSON log line by its "message" field; without it the
+        # success event shows as a blank line and plain-text log search misses it.
+        roundtrip = [json.loads(line) for line in self.output.getvalue().splitlines()
+                     if "ENCRYPTED_BACKUP_ROUNDTRIP_OK" in line]
+        self.assertEqual([event["message"] for event in roundtrip], ["ENCRYPTED_BACKUP_ROUNDTRIP_OK"])
+        self.assertEqual(roundtrip[0]["event"], "ENCRYPTED_BACKUP_ROUNDTRIP_OK")
         self.s3.put_object.assert_called_once()
         self.s3.delete_object.assert_called_once_with(Bucket="backup-test", Key=OLD_BACKUP)
         self.assertLess(
