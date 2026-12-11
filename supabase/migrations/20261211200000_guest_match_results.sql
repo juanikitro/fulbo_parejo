@@ -274,16 +274,18 @@ begin
   if p_performance_ratings is null or jsonb_typeof(p_performance_ratings) <> 'array' then raise exception 'Las valoraciones de rendimiento son obligatorias.'; end if;
   if jsonb_typeof(v_guests) <> 'array' then raise exception 'Los invitados necesitan una lista.'; end if;
 
-  select coalesce(bool_and(
-           jsonb_typeof(g) = 'object'
-           and jsonb_typeof(g -> 'name') = 'string'
-           and char_length(btrim(g ->> 'name')) between 1 and 60
-           and coalesce(jsonb_typeof(g -> 'team'), 'null') in ('null', 'number')
-           and (jsonb_typeof(g -> 'team') is distinct from 'number' or (g ->> 'team')::numeric in (1, 2))
-           and coalesce(jsonb_typeof(g -> 'goals'), 'null') in ('null', 'number')
-           and (jsonb_typeof(g -> 'goals') is distinct from 'number'
-                or ((g ->> 'goals')::numeric between 0 and 2147483647 and (g ->> 'goals')::numeric = trunc((g ->> 'goals')::numeric)))
-         ), true)
+  -- Every element must pass; a missing key yields false (never NULL), and the CASEs only cast
+  -- values whose text form is already a plain integer, so bad input never reaches a raw cast error.
+  select coalesce(bool_and(coalesce(
+           case when jsonb_typeof(g) = 'object' and jsonb_typeof(g -> 'name') = 'string'
+             then char_length(btrim(g ->> 'name')) between 1 and 60 else false end
+           and case coalesce(jsonb_typeof(g -> 'team'), 'null')
+             when 'null' then true when 'number' then (g ->> 'team') in ('1', '2') else false end
+           and case coalesce(jsonb_typeof(g -> 'goals'), 'null')
+             when 'null' then true
+             when 'number' then case when (g ->> 'goals') ~ '^[0-9]{1,10}$' then (g ->> 'goals')::bigint <= 2147483647 else false end
+             else false end,
+         false)), true)
     into v_guests_valid from jsonb_array_elements(v_guests) g;
   if not v_guests_valid then
     raise exception 'Los invitados necesitan un nombre de 1 a 60 caracteres, equipo 1, 2 o sin asignar y goles no negativos.';

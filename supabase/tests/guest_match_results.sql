@@ -12,13 +12,22 @@ insert into fulbo_parejo.rosters(id, owner_id) values
   ('22000000-0000-0000-0000-000000000003', '12000000-0000-0000-0000-000000000001');
 insert into fulbo_parejo.roster_access(roster_id, user_id, role) values
   ('22000000-0000-0000-0000-000000000001', '12000000-0000-0000-0000-000000000002', 'player');
--- Roster 1: mixed matches. Rosters 2 and 3: identical roster-only twins for the regression.
+-- Roster 1: mixed matches (five players at 50). Rosters 2 and 3: identical roster-only twins
+-- (seven players, varied seeds, one narrow prior) for the differential regression.
+insert into fulbo_parejo.players(id, roster_id, name, base_rating, learned_rating, elo_seed, prior_sd, icon, color)
+select ('31000000-0000-0000-0000-00000000000' || n)::uuid, '22000000-0000-0000-0000-000000000001', 'P' || n, 50, 50, 50, null, 'P', '#000000'
+from generate_series(1, 5) n;
 insert into fulbo_parejo.players(id, roster_id, name, base_rating, learned_rating, elo_seed, prior_sd, icon, color)
 select ('3' || r || '000000-0000-0000-0000-00000000000' || n)::uuid, ('22000000-0000-0000-0000-00000000000' || r)::uuid,
-  'P' || n, 40 + n * 5, 40 + n * 5, 40 + n * 5, case when n = 2 then 6 else null end, 'P', '#000000'
-from generate_series(1, 3) r, generate_series(1, 5) n;
-update fulbo_parejo.players set base_rating = 50, learned_rating = 50, elo_seed = 50, prior_sd = null
-where roster_id = '22000000-0000-0000-0000-000000000001';
+  'P' || n, 30 + n * 7, 30 + n * 7, 30 + n * 7, case when n = 3 then 5 end, 'P', '#000000'
+from generate_series(2, 3) r, generate_series(1, 7) n;
+-- Records through record_match, or through record_match_with_guests with no guests.
+create function pg_temp.rec(p_new boolean, p_roster uuid, p_one jsonb, p_two jsonb, p_out uuid, p_outcome text, p_diff integer, p_ratings jsonb)
+returns uuid language sql as $$
+  select case when p_new then fulbo_parejo.record_match_with_guests(p_roster, p_one, p_two, p_out, p_outcome, p_diff, p_ratings, '[]'::jsonb)
+         else fulbo_parejo.record_match(p_roster, p_one, p_two, p_out, p_outcome, p_diff, p_ratings) end
+$$;
+
 
 set local search_path = fulbo_parejo;
 set local request.jwt.claim.sub = '12000000-0000-0000-0000-000000000001';
@@ -39,33 +48,40 @@ declare
   expected numeric;
   ratings jsonb;
   guest_ratings jsonb;
+  ids uuid[];
+  m1 uuid;
+  m2 uuid;
+  rr uuid;
+  parts text;
 begin
-  -- 1. Regression: roster-only timelines keep the values the pre-guest replay produced
-  --    (golden snapshot captured on the chain without this feature), and the new RPC
-  --    with no guests is indistinguishable from record_match.
+  -- 1. Differential regression: a roster-only timeline with votes, goals, an assessment, a base
+  --    edit, a reset, a history edit and a delete reproduces exactly the values (players and
+  --    every participant row) produced on the migration chain without this feature. The new
+  --    RPC with no guests is indistinguishable from record_match.
   for r in 2..3 loop
-    ratings := (select jsonb_agg(jsonb_build_object('player_id', id, 'performance_rating', case when name = 'P1' then 2 when name = 'P3' then -1 else 0 end))
-                from players where roster_id = (array[r2, r3])[r - 1] and name <> 'P5');
-    if r = 2 then
-      perform record_match(r2, (select jsonb_agg(id order by name) from players where roster_id = r2 and name in ('P1', 'P2')),
-        (select jsonb_agg(id order by name) from players where roster_id = r2 and name in ('P3', 'P4')),
-        (select id from players where roster_id = r2 and name = 'P5'), 'team_one', 2, ratings);
-      perform record_match(r2, (select jsonb_agg(id order by name) from players where roster_id = r2 and name in ('P1', 'P3')),
-        (select jsonb_agg(id order by name) from players where roster_id = r2 and name in ('P2', 'P4')),
-        null, 'draw', null, ratings);
-    else
-      perform record_match_with_guests(r3, (select jsonb_agg(id order by name) from players where roster_id = r3 and name in ('P1', 'P2')),
-        (select jsonb_agg(id order by name) from players where roster_id = r3 and name in ('P3', 'P4')),
-        (select id from players where roster_id = r3 and name = 'P5'), 'team_one', 2, ratings, '[]'::jsonb);
-      perform record_match_with_guests(r3, (select jsonb_agg(id order by name) from players where roster_id = r3 and name in ('P1', 'P3')),
-        (select jsonb_agg(id order by name) from players where roster_id = r3 and name in ('P2', 'P4')),
-        null, 'draw', null, ratings, null);
-    end if;
+    rr := (array[r2, r3])[r - 1];
+    select array_agg(id order by name) into ids from players where roster_id = rr;
+    ratings := (select jsonb_agg(jsonb_build_object('player_id', i, 'performance_rating', case when i = ids[1] then 2 when i = ids[2] then -2 else 0 end,
+      'goals', case when i = ids[1] then 3 end)) from unnest(ids[1:6]) i);
+    m1 := pg_temp.rec(r = 3, rr, to_jsonb(ids[1:3]), to_jsonb(ids[4:6]), ids[7], 'team_one', 3, ratings);
+    m2 := pg_temp.rec(r = 3, rr, jsonb_build_array(ids[1], ids[4], ids[5]), jsonb_build_array(ids[2], ids[3], ids[6]), ids[7], 'team_two', null, ratings);
+    perform apply_rating_assessment(rr, jsonb_build_array(jsonb_build_object('player_id', ids[1], 'rating', 70), jsonb_build_object('player_id', ids[2], 'rating', 45)));
+    perform pg_temp.rec(r = 3, rr, jsonb_build_array(ids[1], ids[7]), jsonb_build_array(ids[2], ids[3]), null, 'draw', null,
+      (select jsonb_agg(jsonb_build_object('player_id', i, 'performance_rating', 1)) from unnest(array[ids[1], ids[7], ids[2], ids[3]]) i));
+    perform update_roster_player(ids[3], 'P3', 55, null, 'P', '#000000');
+    perform reset_player_learning(ids[1]);
+    perform pg_temp.rec(r = 3, rr, to_jsonb(ids[1:2]), to_jsonb(ids[3:4]), null, 'team_one', 9,
+      (select jsonb_agg(jsonb_build_object('player_id', i, 'performance_rating', -1)) from unnest(ids[1:4]) i));
+    perform manage_match_history(m2, 'edit', 'team_one', 1);
+    perform manage_match_history(m1, 'delete');
   end loop;
-  select string_agg(name || ':' || learned_rating || ':' || rating_sd, ',' order by name) into snapshot from players where roster_id = r2;
-  select string_agg(name || ':' || learned_rating || ':' || rating_sd, ',' order by name) into twin from players where roster_id = r3;
-  if snapshot <> 'P1:50.42338005:9.4031,P2:50.37511918:5.9979,P3:50.87209660:9.3363,P4:56.61360542:9.4031,P5:65.00000000:10.0000' then
-    raise exception 'Roster-only replay drifted from the pre-guest model: %', snapshot;
+  select string_agg(name || ':' || base_rating || ':' || learned_rating || ':' || rating_sd, ',' order by name) into snapshot from players where roster_id = r2;
+  select string_agg(name || ':' || base_rating || ':' || learned_rating || ':' || rating_sd, ',' order by name) into twin from players where roster_id = r3;
+  select string_agg(p.rating_offset || '/' || p.rating_after || '/' || p.rating_sd_after, ',' order by m.rating_order, p.team, p.ordinal) into parts
+  from match_participants p join matches m on m.id = p.match_id where m.roster_id = r2;
+  if snapshot <> 'P1:37:45.28444133:9.6698,P2:44:47.11790689:4.6075,P3:55.00:53.93273779:5.1589,P4:58:49.60757882:9.5546,P5:65:64.97404431:9.8708,P6:72:72.09558897:9.8708,P7:79:75.25809142:9.6451'
+     or parts <> '1.87384757/38.8738/9.8810,0.41263082/58.4126/9.8810,0.41263082/65.4126/9.8810,-1.80421428/42.1958/9.8810,0.11619894/51.1162/5.0771,-0.34299753/71.6570/9.8810,-0.75164221/62.9140/4.5353,-3.68915132/75.3108/9.6451,0.75164221/45.3538/4.5353,0.96433610/52.2863/5.1205,8.28444133/45.2844/9.6698,1.76408602/47.1179/4.6075,-2.35353055/53.9327/5.1589,-8.09082417/49.6076/9.5546' then
+    raise exception 'Roster-only replay drifted from the pre-guest model: % / %', snapshot, parts;
   end if;
   if twin <> snapshot then
     raise exception 'A guest-less record_match_with_guests must equal record_match: % vs %', twin, snapshot;
@@ -111,6 +127,19 @@ begin
   perform manage_match_history(m, 'edit', 'draw', null);
   if (select learned_rating from players where id = a) <> 50 or (select learned_rating from players where id = b) <> 50 then
     raise exception 'A draw between teams with equal expected strength must not move anyone';
+  end if;
+
+  -- Timeline events after a guest match (reset, base edit, assessment) replay to the live values.
+  perform reset_player_learning(a);
+  perform update_roster_player(b, 'P2', 60, null, 'P', '#000000');
+  perform apply_rating_assessment(r1, jsonb_build_array(jsonb_build_object('player_id', a, 'rating', 60), jsonb_build_object('player_id', c, 'rating', 40)));
+  perform manage_match_history(m, 'edit', 'team_two', 3);
+  select string_agg(id || ':' || learned_rating || ':' || rating_sd, ',' order by id) into snapshot from players where roster_id = r1;
+  reset role;
+  perform replay_roster_ratings(r1);
+  set local role authenticated;
+  if snapshot <> (select string_agg(id || ':' || learned_rating || ':' || rating_sd, ',' order by id) from players where roster_id = r1) then
+    raise exception 'Resets, base edits and assessments after a guest match must replay to the live values';
   end if;
 
   -- A team made only of guests still informs the roster team.
@@ -174,6 +203,24 @@ begin
     if sqlerrm not like 'Los invitados necesitan%' then raise; end if;
   end;
 
+  -- Malformed guests (missing name, non-integer team) get the validation message, not a raw SQL error.
+  begin
+    perform record_match_with_guests(r1, jsonb_build_array(a), jsonb_build_array(b), null, 'draw', null,
+      jsonb_build_array(jsonb_build_object('player_id', a, 'performance_rating', 0), jsonb_build_object('player_id', b, 'performance_rating', 0)),
+      '[{"team": 1}, {"name": "Ok", "team": 2}]'::jsonb);
+    raise exception 'A guest without a name was accepted';
+  exception when raise_exception then
+    if sqlerrm not like 'Los invitados necesitan%' then raise; end if;
+  end;
+  begin
+    perform record_match_with_guests(r1, jsonb_build_array(a), jsonb_build_array(b), null, 'draw', null,
+      jsonb_build_array(jsonb_build_object('player_id', a, 'performance_rating', 0), jsonb_build_object('player_id', b, 'performance_rating', 0)),
+      '[{"name": "Uno", "team": 1.0}, {"name": "Ok", "team": 2, "goals": 1.5}]'::jsonb);
+    raise exception 'A non-integer team was accepted';
+  exception when raise_exception then
+    if sqlerrm not like 'Los invitados necesitan%' then raise; end if;
+  end;
+
   -- 5. Privacy: read-only members cannot record nor read guests; nobody writes guests directly.
   begin
     insert into match_guests(match_id, name, team, ordinal) values ((select id from matches where roster_id = r1 limit 1), 'Hack', 1, 9);
@@ -181,6 +228,21 @@ begin
   exception when insufficient_privilege then null;
   end;
   perform set_config('request.jwt.claim.sub', '12000000-0000-0000-0000-000000000002', true);
+  begin
+    insert into match_guests(match_id, name, team, ordinal) values ((select id from matches where roster_id = r1 limit 1), 'Hack', 1, 9);
+    raise exception 'A viewer inserted a guest directly';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update match_guests set name = 'Hack';
+    raise exception 'A viewer updated guests directly';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    delete from match_guests;
+    raise exception 'A viewer deleted guests directly';
+  exception when insufficient_privilege then null;
+  end;
   if exists (select 1 from match_guests) then
     raise exception 'A read-only member can read guests';
   end if;
