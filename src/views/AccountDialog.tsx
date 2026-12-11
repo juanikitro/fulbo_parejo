@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ACCOUNT_DELETION_WORD, canConfirmAccountDeletion, describeDeletionOutcome, type AccountDeletionPreviewEntry } from '../lib/accountDeletion'
+import './account.css'
 
 type AccountDialogProps = {
   busy: boolean
