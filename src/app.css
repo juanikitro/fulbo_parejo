@@ -856,6 +856,12 @@ kbd { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--fp-line-2); bo
   .result-modal[data-detent='half']:not(dialog) { max-height: min(60dvh, 760px); overflow-y: auto; }
 }
 
+/* The result editor lists every participant, so it outgrows the viewport: keep it inside the screen and scroll its
+   body so the save button stays reachable. The backdrop is fixed, so nothing else can scroll it into view. */
+.result-editor-modal { max-height: calc(100dvh - 24px); overflow-y: auto; align-content: start; }
+@media (min-width: 640px) { .result-editor-modal { max-height: calc(100dvh - 56px); } }
+@media (max-width: 639px) { .result-editor-modal { max-height: min(92dvh, 760px); } }
+
 /* With interactive-widget=resizes-content the keyboard shrinks the viewport, so fixed bars would sit on top of the
    focused field: hide the nav and the dock while a text field has focus on touch devices. */
 @media (pointer: coarse) {
