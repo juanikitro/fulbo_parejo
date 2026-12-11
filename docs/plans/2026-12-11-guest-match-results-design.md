@@ -51,4 +51,4 @@ A roster-only match takes exactly the previous code path. The guest terms only r
 - The history guests line is checked by unit tests only, because demo mode cannot record results.
 - Statistics and chemistry ignore guests on purpose.
 - **Seam:** this migration replaces the body of `replay_roster_ratings`. Any later rewrite of the replay, such as an incremental replay, must keep the guest terms: the `match_guests` team counts, the guest mean in the prediction and the guest variance in the innovation.
-- **Backups:** `infra/railway/archive_contract.py` validates the exact set of tables in `fulbo_parejo`, and it does not list `match_guests`. It also does not list the `*_elo_backup` tables from the Bayesian migration. The backup and restore contract needs updating before this ships.
+- **Backups:** `infra/railway/archive_contract.py` admits `match_guests` (`GUEST_RESULT_TABLES`) only on the timeline generation and only with its data and RLS entries. The CI ledger check compares the migrated tables with the contract. This builds on the Railway lane's commits for the Elo snapshot tables (cherry-picked here); rebase after that branch merges.
