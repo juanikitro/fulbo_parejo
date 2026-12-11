@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { performanceLevels } from '../domain/elo'
 import { certaintyLabel } from '../domain/initialRating'
-import { inferRatingScale } from '../domain/elo'
+import { RATING_SCALE } from '../domain/elo'
 import type { Player } from '../domain/types'
 import type { PlayerMatchHistoryEntry } from '../lib/repository'
 import { PlayerStatistics } from './Statistics'
@@ -47,7 +47,7 @@ export default function PlayerDetail({ player, history, loading, error, saving, 
       </div>
       <div className="player-detail-summary">
         <span style={{ backgroundColor: player.color }} aria-hidden="true">{player.icon}</span>
-        <div><strong>{fmt(player.learnedRating)}{player.ratingSd !== undefined && <small className="rating-sd"> ± {fmt(player.ratingSd)}</small>}</strong><small>Media actual{player.ratingSd !== undefined ? ` · ${certaintyLabel(player.ratingSd, inferRatingScale([player]))}` : ''}</small></div>
+        <div><strong>{fmt(player.learnedRating)}{player.ratingSd !== undefined && <small className="rating-sd"> ± {fmt(player.ratingSd)}</small>}</strong><small>Media actual{player.ratingSd !== undefined ? ` · ${certaintyLabel(player.ratingSd, RATING_SCALE)}` : ''}</small></div>
         <div><strong>{fmt(player.baseRating)}</strong><small>media inicial</small></div>
       </div>
       {onReset && <div className="player-rating-reset player-rating-reset-inline">

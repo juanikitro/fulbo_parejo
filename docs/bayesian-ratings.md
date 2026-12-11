@@ -21,7 +21,7 @@ Player ratings no longer come from Elo plus a fixed 0.4 × initial + 0.6 × lear
 | Base edit | Shifts the prior, and therefore the learned mean, by the same amount. This keeps the previous behaviour. |
 | Reset | Mean back to base, σ back to σ₀, correlations with other players dropped. Matches are kept. |
 | Assessment | The client maps the pairwise order onto the selected players' own rating ladder, so the scale and the mean are preserved. Each player then gets an observation `θ = target + N(0, 5²)`, stored in `player_rating_events.assessed_rating`. |
-| Scale | Rating-sized constants are multiplied by 0.1 on legacy 10-point rosters (`roster_rating_scale`). |
+| Scale | One 1-100 scale. Legacy 10-point rosters were converted (× 10) by `20261211220000_hundred_point_rating_scale.sql`; `roster_rating_scale` now always returns 100. See [the design](plans/2026-12-11-player-card-account-link-design.md#1-the-1-100-scale-migration-20261211220000_hundred_point_rating_scalesql). |
 | Matchmaking | `operationalRating(player) = learnedRating`, the posterior mean. |
 
 ### Initial rating (client, `src/domain/initialRating.ts`)
@@ -163,6 +163,7 @@ The full replay costs the same as before this change. The remaining incremental 
 
 ## Limitations
 
+- Every rating is on the 1-100 scale since `20261211220000`; the 10-point parts of the sections above describe history.
 - The constants (σ₀ 10, 0.15 goals/point, noise 2.5, drift 1, assessment noise 5) are still reasoned defaults. The calibration harness exists, but it has only run on synthetic data. Fitting on real data waits for an export.
 - A covariance update can move players who were not in a match. Their `rating_offset` rows do not show that movement; the final `learned_rating` and `rating_sd` do.
 - Only pure appends are incremental. Any edit, back-dated match, base edit, reset or assessment still costs a full replay, which is O(matches × roster²).

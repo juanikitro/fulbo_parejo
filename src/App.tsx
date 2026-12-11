@@ -1,7 +1,7 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { chemistryPairsFromHistory, chemistryScores, type ChemistryPair, type PairChemistry } from './domain/chemistry'
 import { groupCallupPlayers } from './domain/callup'
-import { inferRatingScale, performanceLevels, type PerformanceRating, type RecordedResult } from './domain/elo'
+import { RATING_MIN, RATING_SCALE, performanceLevels, type PerformanceRating, type RecordedResult } from './domain/elo'
 import { buildSubstitutionDraft, type SubstitutionSlot } from './domain/historySubstitutions'
 import { parseInitialRating, requestedBaseRating } from './domain/initialRating'
 import { createMatchProposal, findComparableSwap } from './domain/matchmaking'
@@ -120,7 +120,7 @@ function InitialRatingSection({ draft, players, scale, rosterMean, onChange }: {
   const prior = resolvePrior({ mode: draft.priorMode, value: parseInitialRating(draft.baseRating), confidence: draft.confidence, above, below, votes }, rosterMean, scale)
   const addVote = () => {
     const value = Number(draft.voteInput)
-    if (!draft.voteInput.trim() || !Number.isFinite(value) || value < 0 || value > scale) return
+    if (!draft.voteInput.trim() || !Number.isFinite(value) || value < RATING_MIN || value > scale) return
     onChange({ ...draft, votes: [...draft.votes, String(value)], voteInput: '' })
   }
   const moveMode = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -142,7 +142,7 @@ function InitialRatingSection({ draft, players, scale, rosterMean, onChange }: {
       {priorModes.map(({ value, label }, index) => <button type="button" role="radio" id={`prior-mode-${value}`} aria-checked={draft.priorMode === value} tabIndex={draft.priorMode === value ? 0 : -1} className={draft.priorMode === value ? 'selected' : ''} key={value} onKeyDown={(event) => moveMode(event, index)} onClick={() => onChange({ ...draft, priorMode: value })}>{label}</button>)}
     </div>
     {draft.priorMode === 'number' && <>
-      <label className="field-label">Media estimada<input type="number" inputMode="decimal" min="0" max={scale} step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
+      <label className="field-label">Media estimada<input type="number" inputMode="decimal" min={RATING_MIN} max={scale} step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
       <div className="chip-row" role="radiogroup" aria-label="Qué tan seguro estás">{confidenceLevels.map(({ value, label }) => <button type="button" role="radio" aria-checked={draft.confidence === value} className={draft.confidence === value ? 'selected' : ''} key={value} onClick={() => onChange({ ...draft, confidence: value })}>{label}</button>)}</div>
     </>}
     {draft.priorMode === 'compare' && <>
@@ -153,13 +153,13 @@ function InitialRatingSection({ draft, players, scale, rosterMean, onChange }: {
     </>}
     {draft.priorMode === 'votes' && <>
       <p className="muted">Sumá la media que le pondría cada persona. Con más votos, la estimación es más firme.</p>
-      <div className="vote-entry"><input type="number" inputMode="decimal" min="0" max={scale} step="any" aria-label="Voto de una persona" placeholder={scale === 10 ? "Ej. 6,5" : "Ej. 65"} value={draft.voteInput} onChange={(event) => onChange({ ...draft, voteInput: event.target.value })} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addVote() } }} /><button type="button" className="cancel-button" onClick={addVote}>Sumar voto</button></div>
+      <div className="vote-entry"><input type="number" inputMode="decimal" min={RATING_MIN} max={scale} step="any" aria-label="Voto de una persona" placeholder="Ej. 65" value={draft.voteInput} onChange={(event) => onChange({ ...draft, voteInput: event.target.value })} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addVote() } }} /><button type="button" className="cancel-button" onClick={addVote}>Sumar voto</button></div>
       {draft.votes.length > 0 && <ul className="chip-row vote-list" aria-label="Votos cargados">{draft.votes.map((vote, index) => <li key={`${index}-${vote}`}><button type="button" className="vote-chip" aria-label={`Quitar voto ${vote}`} onClick={() => onChange({ ...draft, votes: draft.votes.filter((_, at) => at !== index) })}>{decimal(Number(vote))} ×</button></li>)}</ul>}
     </>}
     <div className="prior-result" role="status" aria-live="polite">
       {prior && !inconsistent
         ? <><span className="prior-result-label">Arranca en </span><strong className="prior-result-value">{decimal(prior.mean)}<span> ± {decimal(prior.sd)}</span></strong><span className={`certainty certainty-${certaintyLevel(prior.sd, scale)}`}><i aria-hidden="true" />{certaintyLabel(prior.sd, scale)}</span><small>{priorHint(prior.sd, scale)}</small></>
-        : <small>{draft.priorMode === 'number' ? `Ingresá una media entre 0 y ${scale}.` : 'Completá los datos para ver con qué media arranca.'}</small>}
+        : <small>{draft.priorMode === 'number' ? `Ingresá una media entre ${RATING_MIN} y ${scale}.` : 'Completá los datos para ver con qué media arranca.'}</small>}
     </div>
   </fieldset>
 }
@@ -186,7 +186,7 @@ function PlayerEditor({
     preferredPosition: position,
     secondaryPosition: !position || draft.secondaryPosition === position ? '' : draft.secondaryPosition,
   })
-  const scale = players.length ? inferRatingScale(players) : 100
+  const scale = RATING_SCALE
   const rosterMean = players.length ? players.reduce((sum, player) => sum + player.learnedRating, 0) / players.length : scale / 2
   const previewMean = editingPlayer ? parseInitialRating(draft.baseRating) : resolvePrior({ mode: draft.priorMode, value: parseInitialRating(draft.baseRating), confidence: draft.confidence, above: draft.anchorAbove ? players.find(({ id }) => id === draft.anchorAbove)?.learnedRating : undefined, below: draft.anchorBelow ? players.find(({ id }) => id === draft.anchorBelow)?.learnedRating : undefined, votes: draft.votes.map(Number) }, rosterMean, scale)?.mean ?? null
   return <div className="modal-backdrop" onMouseDown={onClose}>
@@ -194,7 +194,7 @@ function PlayerEditor({
       <div className="form-heading"><div><p className="eyebrow">{editingPlayer ? 'EDITAR JUGADOR' : 'NUEVO JUGADOR'}</p><h2 id="player-editor-title">{editingPlayer ? editingPlayer.name : 'Sumá al plantel'}</h2></div><button type="button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <label className="field-label">🧑 Nombre<input autoFocus placeholder="Ej. Juan" value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} /></label>
       {editingPlayer
-        ? <label className="field-label">⭐ Media inicial<input type="number" min="0" max="100" step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
+        ? <label className="field-label">⭐ Media inicial<input type="number" min={RATING_MIN} max={RATING_SCALE} step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
         : <InitialRatingSection draft={draft} players={players} scale={scale} rosterMean={rosterMean} onChange={onChange} />}
       <fieldset className="picker-field"><legend>⚽ Posición preferida</legend><PositionPicker label="Posición preferida" value={draft.preferredPosition as Position | ''} onChange={changePrimary} /></fieldset>
       <fieldset className="picker-field"><legend>Posición secundaria <small>Opcional</small></legend><PositionPicker label="Posición secundaria" value={draft.secondaryPosition as Position | ''} excluded={draft.preferredPosition as Position || undefined} onChange={(position) => onChange({ ...draft, secondaryPosition: position })} /></fieldset>
@@ -943,14 +943,14 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   }
   const savePlayer = async (event: React.FormEvent) => {
     event.preventDefault(); if (!canManageRatings || !rosterId || !draft.name.trim()) return
-    const scale = active.length ? inferRatingScale(active) : 100
+    const scale = RATING_SCALE
     const ratingOf = (id: string) => active.find((player) => player.id === id)?.learnedRating
     const prior = editingPlayer ? null : resolvePrior({
       mode: draft.priorMode, value: parseInitialRating(draft.baseRating), confidence: draft.confidence,
       above: draft.anchorAbove ? ratingOf(draft.anchorAbove) : undefined, below: draft.anchorBelow ? ratingOf(draft.anchorBelow) : undefined, votes: draft.votes.map(Number),
     }, rosterMean, scale)
     const rating = editingPlayer ? parseInitialRating(draft.baseRating) : prior?.mean ?? null
-    if (rating === null) { setMessage(editingPlayer || draft.priorMode === 'number' ? 'Ingresá una media inicial entre 0 y 100.' : 'Completá la comparación o los votos para calcular la media inicial.'); return }
+    if (rating === null) { setMessage(editingPlayer || draft.priorMode === 'number' ? `Ingresá una media inicial entre ${RATING_MIN} y ${RATING_SCALE}.` : 'Completá la comparación o los votos para calcular la media inicial.'); return }
     const generation = rosterGeneration.current
     setSaving(true)
     try {

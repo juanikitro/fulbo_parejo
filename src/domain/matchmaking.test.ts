@@ -114,6 +114,19 @@ describe('createMatchProposal', () => {
     expect(candidate?.id).toBe('forward-7.2')
   })
 
+  it('uses the 1-100 swap tolerance even when every rating is at most 10', () => {
+    const player = makePlayer('low', 5, 'DC')
+    expect(findComparableSwap(player, [makePlayer('other-low', 9.9, 'DC')])?.id).toBe('other-low')
+  })
+
+  it('keeps the same teams after a 10-point roster is migrated to 100 points', () => {
+    const legacy = [6.1, 7.4, 5.2, 8.8, 6.6, 7.9, 4.5, 9.3, 6.9, 5.8].map((rating, index) =>
+      makePlayer(`p${index}`, rating, (['PO', 'DFC', 'MC', 'DC', 'PO', 'DFI', 'MI', 'ED', 'DFD', 'MD'] as const)[index]))
+    const migrated = legacy.map((player) => ({ ...player, baseRating: player.baseRating * 10, learnedRating: player.learnedRating * 10, eloSeed: player.eloSeed * 10 }))
+    const teams = (proposal: ReturnType<typeof createMatchProposal>) => [proposal.teamOne, proposal.teamTwo].map(({ players }) => players.map(({ id }) => id).sort())
+    expect(teams(createMatchProposal(migrated))).toEqual(teams(createMatchProposal(legacy)))
+  })
+
   it('chooses the next comparable player if the closest opponent is fixed', () => {
     const player = makePlayer('a', 7, 'DC')
     const closest = makePlayer('b', 7, 'DC')
@@ -123,7 +136,7 @@ describe('createMatchProposal', () => {
   })
 
   it('does not force a swap when the closest compatible player is too far in rating', () => {
-    expect(findComparableSwap(makePlayer('forward-7', 7, 'DC'), [makePlayer('forward-9', 9, 'DC')])).toBeUndefined()
+    expect(findComparableSwap(makePlayer('forward-70', 70, 'DC'), [makePlayer('forward-90', 90, 'DC')])).toBeUndefined()
   })
 
   it('scales the swap tolerance to a 100-point rating roster', () => {

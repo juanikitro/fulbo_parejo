@@ -1,7 +1,7 @@
 import { demoPlayers } from '../data/demoPlayers'
 import { assessmentSd, defaultPriorSd } from '../domain/initialRating'
 import { previewAssessment } from '../domain/ratingAssessment'
-import { inferRatingScale } from '../domain/elo'
+import { RATING_SCALE } from '../domain/elo'
 import type { Player, Position } from '../domain/types'
 import type { ChemistryMatch } from '../domain/chemistry'
 import type { HistoryPage, PlayerMatchHistoryEntry } from './repository'
@@ -31,11 +31,20 @@ const browserStorage = (): DemoStorage => {
   return memoryStorage()
 }
 
+// Demo rosters saved before the 1-100 migration are on the legacy 10-point scale
+// (every base and seed at most 10, the server's criterion): convert them once.
+export function upgradeLegacyDemoPlayers(players: Player[]): Player[] {
+  if (!players.length || players.some((player) => Math.max(player.baseRating, player.eloSeed) > 10)) return players
+  const times10 = (value: number | undefined) => value === undefined ? undefined : value * 10
+  return players.map((player) => ({ ...player, baseRating: player.baseRating * 10, learnedRating: player.learnedRating * 10, eloSeed: player.eloSeed * 10,
+    priorSd: player.priorSd === undefined ? undefined : Math.min(player.priorSd * 10, 100), ratingSd: times10(player.ratingSd) }))
+}
+
 export function createDemoRepository(storage: DemoStorage = browserStorage()) {
   const read = (): Player[] => {
     try {
       const saved = storage.getItem(STORAGE_KEY)
-      if (saved) return JSON.parse(saved) as Player[]
+      if (saved) return upgradeLegacyDemoPlayers(JSON.parse(saved) as Player[])
     } catch { /* Corrupt demo data falls back to the seed. */ }
     return demoPlayers.map((player) => ({ ...player }))
   }
@@ -81,7 +90,7 @@ export function createDemoRepository(storage: DemoStorage = browserStorage()) {
     },
     applyRatingAssessment: async (_rosterId: string, ratings: ReadonlyMap<string, number>) => {
       const players = read()
-      const scale = inferRatingScale(players)
+      const scale = RATING_SCALE
       const noise = assessmentSd(scale)
       for (const player of players) {
         const target = ratings.get(player.id)
