@@ -14,6 +14,8 @@ COPY android/twa-manifest.json ./android/twa-manifest.json
 ARG VITE_SUPABASE_URL
 ARG VITE_SUPABASE_PUBLISHABLE_KEY
 ARG VITE_SITE_URL
+# Web Push VAPID public key: a public value (never the private key), baked into the client bundle.
+ARG VITE_VAPID_PUBLIC_KEY
 RUN npm test && npm run build
 
 FROM python:3.12-alpine AS migration-manifest

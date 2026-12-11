@@ -27,6 +27,9 @@ let caches: Map<string, FakeCache>
 let listeners: Record<string, Listener>
 let skipped = false
 let claimed = false
+let shown: Array<{ title: string; options: any }> = []
+let openedUrls: string[] = []
+let windowClients: any[] = []
 async function network(input: any): Promise<FakeResponse> {
   const url = new URL(typeof input === 'string' ? input : input.url, ORIGIN).href
   fetched.push(url)
@@ -42,6 +45,9 @@ beforeEach(() => {
   fetched = []
   skipped = false
   claimed = false
+  shown = []
+  openedUrls = []
+  windowClients = []
   caches = new Map()
   listeners = {}
   const cacheStorage = {
@@ -54,7 +60,12 @@ beforeEach(() => {
     location: { origin: ORIGIN },
     addEventListener: (type: string, fn: Listener) => { listeners[type] = fn },
     skipWaiting: () => { skipped = true; return Promise.resolve() },
-    clients: { claim: () => { claimed = true; return Promise.resolve() } },
+    registration: { showNotification: async (title: string, options: any) => { shown.push({ title, options }) } },
+    clients: {
+      claim: () => { claimed = true; return Promise.resolve() },
+      matchAll: async () => windowClients,
+      openWindow: async (url: string) => { openedUrls.push(url) },
+    },
   }
   new Function('self', 'caches', 'fetch', source)(self, cacheStorage, network)
 })
@@ -149,4 +160,57 @@ it('keeps the worker exclusions in sync with src/lib/swRoutes.ts', () => {
       expect(['asset', 'navigate', 'bypass']).toContain(classifyRequest(info))
     }
   }
+})
+
+const pushEvent = (data: unknown) => ({ data: data === undefined ? null : { json: () => { if (typeof data === 'string') return JSON.parse(data); return data } } })
+
+it('shows the notification sent by the server', async () => {
+  await run('push', pushEvent({ title: 'Resultado cargado', body: 'Ganaste 5-3', url: '/#/mi-ficha', tag: 'result-1' }))
+  expect(shown).toHaveLength(1)
+  expect(shown[0].title).toBe('Resultado cargado')
+  expect(shown[0].options).toMatchObject({ body: 'Ganaste 5-3', tag: 'result-1', icon: '/pwa-icon-192.png', badge: '/pwa-icon-192.png', lang: 'es', data: { url: '/#/mi-ficha' } })
+})
+
+it('falls back to a generic notification when the payload is missing or invalid', async () => {
+  for (const data of [undefined, '{not json', 42, { title: 7, body: {} }]) {
+    shown = []
+    await run('push', pushEvent(data))
+    expect(shown[0].title, String(data)).toBe('Fulbo Parejo')
+    expect(shown[0].options.body).toBe('Tenés una novedad.')
+    expect(shown[0].options.data.url).toBe('/')
+  }
+})
+
+it('truncates oversized text', async () => {
+  await run('push', pushEvent({ title: 'T'.repeat(500), body: 'B'.repeat(2000) }))
+  expect(shown[0].title.length).toBeLessThanOrEqual(100)
+  expect(shown[0].options.body.length).toBeLessThanOrEqual(300)
+})
+
+it('only keeps same-origin relative paths as the notification target', async () => {
+  for (const url of ['https://evil.example', '//evil.example', 'javascript:alert(1)', '/\\evil.example', 5, 'mi-ficha']) {
+    shown = []
+    await run('push', pushEvent({ title: 'x', body: 'y', url }))
+    expect(shown[0].options.data.url, String(url)).toBe('/')
+  }
+})
+
+it('focuses and navigates an existing window when the notification is clicked', async () => {
+  const calls: string[] = []
+  windowClients = [
+    { url: 'https://other.example/', focus: async () => { calls.push('other') } },
+    { url: ORIGIN + '/', focus: async () => { calls.push('focus') }, navigate: async (u: string) => { calls.push('navigate:' + u) } },
+  ]
+  let closed = false
+  await run('notificationclick', { notification: { data: { url: '/#/mi-ficha' }, close: () => { closed = true } } })
+  expect(closed).toBe(true)
+  expect(calls).toEqual(['navigate:' + ORIGIN + '/#/mi-ficha', 'focus'])
+  expect(openedUrls).toEqual([])
+})
+
+it('opens a window when no app window is open', async () => {
+  await run('notificationclick', { notification: { data: { url: '/#/mi-ficha' }, close: () => undefined } })
+  expect(openedUrls).toEqual(['/#/mi-ficha'])
+  await run('notificationclick', { notification: { data: { url: 'https://evil.example' }, close: () => undefined } })
+  expect(openedUrls[1]).toBe('/')
 })
