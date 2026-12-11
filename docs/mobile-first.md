@@ -81,6 +81,7 @@ Ordered by value for the effort. Nothing here is scheduled; it is the reference 
 - **Horizontal swipe between tabs is not proposed.** The callup has horizontal scrollers and drag would conflict; the bottom navigation is enough.
 - **iOS gaps.** Safari has no `vibrate`, no Contact Picker and no Web Share Target; the TWA is Android-only. Features must degrade silently there.
 - **Offline writes are out of scope** until conflicts between collaborators are designed; offline means read-only.
+- **Long sheets must scroll themselves.** `.modal-backdrop` is `position: fixed`, so a sheet taller than the viewport cannot be reached by page scroll. The base `.result-modal` sets no `max-height`/`overflow`; any sheet whose content grows with data (for example the result editor, one row per participant) needs its own class with `max-height` and `overflow-y: auto` (see `.result-editor-modal`). Without it, the save button ends up off-screen.
 
 ## Verification for mobile work
 
