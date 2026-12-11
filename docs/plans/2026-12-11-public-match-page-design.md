@@ -6,9 +6,9 @@ An organiser can now share a login-free, read-only page for the match: both team
 
 1. Build the teams in **Nuevo partido**.
 2. In **2 · Pizarra**, optionally fill **Cancha**, **Día** and **Hora**. The header preview appears under the fields.
-3. **Compartir ↗** still shares the image and text; both now start with the venue/time line.
-4. **Crear link del partido** creates `/partido/<token>`. Then **Compartir link**, **Copiar**, **Ver página** or **Desactivar**.
-5. If teams, venue or time change, the block says the old link shows the old version and offers **Crear link nuevo**.
+3. A single **Compartir** button under the pitches (it replaced "Compartir ↗", "Compartir imagen" and "Crear link del partido"). It creates `/partido/<token>` (or reuses the current one), copies the link to the clipboard and opens the share sheet with the teams image (`equipos.png`) and a text that starts with the venue/time line and ends with "Mirá el partido: <link>".
+4. Some apps drop the text when an image is shared (WhatsApp on iOS, for one), and the web can't tell. So the link is always copied first and a toast says so: "El link del partido también quedó copiado, por si no aparece en el mensaje." Without file sharing the image is downloaded and the toast says the link was copied.
+5. After sharing, the block shows the active link and **Desactivar link**. If teams, venue or time change, the next **Compartir** creates a new link. Guests, demo without a roster or users without manage permission share only the image. If link creation fails, the image is still shared and a toast explains it.
 
 ## What the visitor sees (`/partido/<token>`)
 
