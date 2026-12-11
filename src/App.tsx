@@ -1162,10 +1162,14 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
         {assignmentError && <p className="detail-error" role="alert">{assignmentError}</p>}
         <div className="callup-groups">{groupCallupPlayers(active).map((group) => <section className="callup-group" key={group.label}>
           <p className="callup-group-label">{group.label}</p>
-          <div className="callup-group-chips">{group.players.map((player) => <button type="button" className={selected.has(player.id) ? 'player-chip selected' : 'player-chip'}
-            aria-pressed={selected.has(player.id)} key={player.id} onClick={() => toggleCallup(player.id)}>
+          <div className="callup-group-scroller"><div className="callup-group-chips">{group.entries.map(({ player, secondary }) => <button type="button"
+            className={['player-chip', selected.has(player.id) && 'selected', secondary && 'secondary-role'].filter(Boolean).join(' ')}
+            aria-pressed={selected.has(player.id)} key={secondary ? `${player.id}:secondary` : player.id} onClick={() => toggleCallup(player.id)}
+            title={secondary ? 'Portero como posición secundaria' : undefined}>
             <span style={{ backgroundColor: player.color }}>{player.icon}</span>{player.name}
-          </button>)}</div>
+            {secondary && <small className="player-chip-tag" aria-hidden="true">2ª</small>}
+            {secondary && <em className="sr-only"> (portero secundario)</em>}
+          </button>)}</div></div>
         </section>)}</div>
         {active.length === 0 && <p className="muted">Todavía no hay jugadores en el plantel.</p>}
         {canManageRatings && <MatchGuestEditor key={JSON.stringify([userId, rosterId])} guests={guests} selected={selected} onAdd={addGuest} onToggle={toggleCallup} onRemove={removeGuest} />}
