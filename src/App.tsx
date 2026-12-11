@@ -11,6 +11,7 @@ import { addMatchGuest, canRecordMatchProposal, createGuestMatchProposal, type G
 import { describeMatchProposal } from './domain/matchmakingExplanation'
 import { noTeamAssignments, swapDraftPlayers, TeamAssignmentError, type DraftTeam, type TeamAssignments } from './domain/teamAssignments'
 import { TeamAssignmentControls } from './views/TeamAssignmentControls'
+import { CallupGroupChips } from './views/CallupGroupChips'
 import HistorySubstitutions from './views/HistorySubstitutions'
 import { certaintyLabel, certaintyLevel, priorHint, resolvePrior, type PriorConfidence, type PriorMode } from './domain/initialRating'
 import { isGoalkeeper, operationalRating, type MatchProposal, type Player, type Position, type Team } from './domain/types'
@@ -1154,10 +1155,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
         {assignmentError && <p className="detail-error" role="alert">{assignmentError}</p>}
         <div className="callup-groups">{groupCallupPlayers(active).map((group) => <section className="callup-group" key={group.label}>
           <p className="callup-group-label">{group.label}</p>
-          <div className="callup-group-chips">{group.players.map((player) => <button type="button" className={selected.has(player.id) ? 'player-chip selected' : 'player-chip'}
-            aria-pressed={selected.has(player.id)} key={player.id} onClick={() => toggleCallup(player.id)}>
-            <span style={{ backgroundColor: player.color }}>{player.icon}</span>{player.name}
-          </button>)}</div>
+          <CallupGroupChips entries={group.entries} selected={selected} onToggle={toggleCallup} />
         </section>)}</div>
         {active.length === 0 && <p className="muted">Todavía no hay jugadores en el plantel.</p>}
         {canManageRatings && <MatchGuestEditor key={JSON.stringify([userId, rosterId])} guests={guests} selected={selected} onAdd={addGuest} onToggle={toggleCallup} onRemove={removeGuest} />}
