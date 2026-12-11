@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSheet } from '../lib/sheetGestures'
 import { ACCOUNT_DELETION_WORD, canConfirmAccountDeletion, describeDeletionOutcome, type AccountDeletionPreviewEntry } from '../lib/accountDeletion'
+import { browserPushEnv, disablePush, enablePush, isPushEnabled, pushControlView, pushSupport, PUSH_HELP, type PushEnv, type PushSupport } from '../lib/pushNotifications'
 import './account.css'
 
 type AccountDialogProps = {
@@ -9,6 +10,9 @@ type AccountDialogProps = {
   onSignOut: () => void
   loadPreview: () => Promise<AccountDeletionPreviewEntry[]>
   onDelete: () => Promise<void>
+  pushEnv?: PushEnv
+  /** Signed-in account; push on this device follows the account that opted in. */
+  userId: string
 }
 
 type PreviewState =
@@ -18,7 +22,7 @@ type PreviewState =
 
 const errorMessage = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback
 
-export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, onDelete }: AccountDialogProps) {
+export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, onDelete, pushEnv, userId }: AccountDialogProps) {
   const dialogRef = useRef<HTMLElement | null>(null)
   const closeButtonRef = useRef<HTMLButtonElement | null>(null)
   const confirmInputRef = useRef<HTMLInputElement | null>(null)
@@ -28,6 +32,7 @@ export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, o
   const [confirmation, setConfirmation] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [push, setPush] = useState<{ support: PushSupport; enabled: boolean; busy: boolean; error: string | null }>({ support: 'unconfigured', enabled: false, busy: false, error: null })
   const locked = busy || deleting
   onCloseRef.current = locked ? () => undefined : onClose
   useSheet(() => locked ? false : onClose(), dialogRef)
@@ -39,6 +44,32 @@ export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, o
     window.addEventListener('keydown', closeOnEscape)
     return () => { window.removeEventListener('keydown', closeOnEscape); if (opener?.isConnected) opener.focus() }
   }, [])
+
+  // Read-only on open: detects support and the current subscription, never prompts.
+  useEffect(() => {
+    let live = true
+    const env = pushEnv ?? browserPushEnv()
+    const support = pushSupport(env)
+    setPush((current) => ({ ...current, support }))
+    void isPushEnabled(env).then((enabled) => { if (live) setPush((current) => ({ ...current, enabled })) })
+    return () => { live = false }
+  }, [pushEnv])
+
+  // Called straight from the change handler: the permission prompt needs the user gesture.
+  const togglePush = (wanted: boolean) => {
+    if (push.busy) return
+    const env = pushEnv ?? browserPushEnv()
+    setPush((current) => ({ ...current, busy: true, error: null }))
+    const done = wanted ? enablePush(env, userId) : disablePush(env)
+    void done.then((result) => {
+      setPush({
+        support: pushSupport(env),
+        enabled: wanted ? result.status === 'enabled' : result.status !== 'disabled',
+        busy: false,
+        error: result.status === 'error' ? result.message : null,
+      })
+    })
+  }
 
   useEffect(() => {
     if (view !== 'delete') return
@@ -74,6 +105,19 @@ export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, o
       <div className="sheet-grab" aria-hidden="true" />
       <div className="form-heading"><div><p className="eyebrow">TU CUENTA</p><h2 id="account-dialog-title">{view === 'menu' ? 'Cuenta' : 'Borrar cuenta'}</h2></div><button ref={closeButtonRef} type="button" aria-label="Cerrar ventana de cuenta" disabled={locked} onClick={onClose}>×</button></div>
       {view === 'menu' ? <div className="account-menu">
+        {(() => {
+          const control = pushControlView(push.support, push.enabled, push.busy)
+          if (control.kind === 'hidden') return null
+          if (control.kind === 'note') return <p className="account-push-note" role="note">{control.text}</p>
+          return <div className="account-push">
+            <label className="account-push-toggle">
+              <input type="checkbox" role="switch" checked={control.checked} disabled={control.disabled || locked} aria-describedby="account-push-help" onChange={(event) => togglePush(event.target.checked)} />
+              <span>Avisos en este dispositivo{push.busy ? '…' : ''}</span>
+            </label>
+            <p id="account-push-help" className="account-push-help">{PUSH_HELP}</p>
+            {push.error && <p className="detail-error" role="alert">{push.error}</p>}
+          </div>
+        })()}
         <button type="button" className="save-player" disabled={locked} onClick={onSignOut}>Cerrar sesión</button>
         <a className="account-link" href="/privacidad">Política de privacidad</a>
         <button type="button" className="account-danger" disabled={locked} onClick={() => setView('delete')}>Borrar cuenta</button>

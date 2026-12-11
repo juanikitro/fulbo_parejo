@@ -1,0 +1,10 @@
+FROM denoland/deno:2.9.8
+WORKDIR /app
+COPY src/domain ./src/domain
+COPY infra/railway/push-sender.ts ./infra/railway/push-sender.ts
+RUN deno check --unstable-sloppy-imports infra/railway/push-sender.ts
+USER deno
+# Full env access is required: web-push loads https-proxy-agent -> debug, which enumerates process.env at import
+# time (Object.keys(process.env)), and Deno only allows that with an unrestricted --allow-env. The container
+# only carries this service's own variables; Postgres.js also reads its PG* defaults from the environment.
+CMD ["run", "--cached-only", "--unstable-sloppy-imports", "--allow-env", "--allow-net", "infra/railway/push-sender.ts"]

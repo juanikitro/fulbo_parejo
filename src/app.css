@@ -943,3 +943,11 @@ kbd { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--fp-line-2); bo
   .list-import-create label:last-child:not(:only-child) { grid-column: 1 / -1; }
   .list-import-default-fields { grid-template-columns: 1fr; }
 }
+
+/* AccountDialog: device notifications opt-in */
+.account-push { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--fp-line); border-radius: var(--fp-r-md); background: var(--fp-surface-2); }
+.account-push-toggle { display: flex; align-items: center; gap: 12px; min-height: var(--fp-tap, 44px); font-weight: 700; cursor: pointer; }
+.account-push-toggle input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--fp-accent); cursor: pointer; }
+.account-push-toggle input:focus-visible { outline: 3px solid var(--fp-accent); outline-offset: 2px; }
+.account-push-help, .account-push-note { margin: 0; color: var(--fp-ink-2); font-size: 13px; line-height: 1.5; }
+.account-push-note { padding: 10px 12px; border: 1px solid var(--fp-line); border-radius: var(--fp-r-md); background: var(--fp-surface-2); }

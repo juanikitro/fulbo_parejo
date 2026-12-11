@@ -1,5 +1,7 @@
 // App shell offline support. Only static, same-origin files are cached; API, auth and
 // cross-origin requests always go to the network. No roster or user data is stored here.
+// Also shows Web Push notifications ({title, body, url, tag} JSON from the push sender) and opens
+// the app on click; the payload is untrusted, so text is length-capped and the url is same-origin only.
 // Keep the routing rules in sync with src/lib/swRoutes.ts (serviceWorker.test.ts checks it).
 const CACHE = 'fulbo-shell-v1'
 const SHELL = [
@@ -75,4 +77,63 @@ self.addEventListener('fetch', (event) => {
   const route = classify(event.request)
   if (route === 'asset') event.respondWith(cacheFirst(event.request))
   else if (route === 'navigate') event.respondWith(networkFirstShell(event.request))
+})
+
+const DEFAULT_TITLE = 'Fulbo Parejo'
+const DEFAULT_BODY = 'Tenés una novedad.'
+
+function text(value, max) {
+  return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : ''
+}
+
+// Only a relative path on this origin is allowed ("/x", never "//host", "/\host" or a scheme).
+// Control characters and spaces are rejected too: URL parsing strips tabs/newlines, so "/\t/host"
+// would otherwise become "//host". The parsed origin is checked as a last guard.
+function safeUrl(value) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\x00-\x20\x7f\\]/.test(value)) return '/'
+  try {
+    if (new URL(value, self.location.origin).origin !== self.location.origin) return '/'
+  } catch { return '/' }
+  return value
+}
+
+function parsePush(event) {
+  let payload = null
+  try { payload = event.data ? event.data.json() : null } catch { payload = null }
+  if (!payload || typeof payload !== 'object') payload = {}
+  return {
+    title: text(payload.title, 100) || DEFAULT_TITLE,
+    body: text(payload.body, 300) || DEFAULT_BODY,
+    tag: text(payload.tag, 100) || undefined,
+    url: safeUrl(payload.url),
+  }
+}
+
+self.addEventListener('push', (event) => {
+  const { title, body, tag, url } = parsePush(event)
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      tag,
+      icon: '/pwa-icon-192.png',
+      badge: '/pwa-icon-192.png',
+      lang: 'es',
+      data: { url },
+    }),
+  )
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const url = safeUrl(event.notification.data && event.notification.data.url)
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windows) => {
+      const existing = windows.find((client) => {
+        try { return new URL(client.url).origin === self.location.origin } catch { return false }
+      })
+      if (!existing) return self.clients.openWindow(url)
+      if (typeof existing.navigate === 'function') await existing.navigate(new URL(url, self.location.origin).href).catch(() => undefined)
+      return existing.focus()
+    }),
+  )
 })

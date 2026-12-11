@@ -39,6 +39,10 @@ RATING_STATE = tuple(f"{kind} fulbo_parejo roster_rating_state postgres" for kin
 # The public match page stores shared match links.
 PUBLIC_MATCHES = tuple(f"{kind} fulbo_parejo public_matches postgres" for kind in ("TABLE", "TABLE DATA", "ROW SECURITY"))
 PLAYER_ACCOUNTS = tuple(f"{kind} fulbo_parejo player_accounts postgres" for kind in ("TABLE", "TABLE DATA", "ROW SECURITY"))
+# Web Push stores devices, preferences and a delivery outbox.
+PUSH = tuple(f"{kind} fulbo_parejo {name} postgres"
+             for kind in ("TABLE", "TABLE DATA", "ROW SECURITY")
+             for name in ("notification_outbox", "notification_preferences", "push_subscriptions"))
 
 
 def toc(entries):
@@ -117,6 +121,21 @@ class RestoreTests(unittest.TestCase):
                 restore.archive_plan(toc(full + tuple(entry for entry in PLAYER_ACCOUNTS if entry != missing)))
         with self.assertRaisesRegex(RuntimeError, "inventory"):
             restore.archive_plan(toc(BASE + PLAYER_ACCOUNTS))
+
+    def test_push_archive_includes_push_tables(self):
+        plan = restore.archive_plan(toc(BASE + MIGRATED + MIGRATED_RLS + ELO_SNAPSHOT + GUEST_RESULTS + RATING_STATE
+                                        + PUBLIC_MATCHES + PLAYER_ACCOUNTS + PUSH))
+        for table in ("notification_outbox", "notification_preferences", "push_subscriptions"):
+            self.assertIn(table, plan.tables)
+        self.assertEqual(len(plan.tables), len(TABLES) + 10)
+
+    def test_rejects_partial_push_set_or_push_without_timeline(self):
+        full = BASE + MIGRATED + MIGRATED_RLS + ELO_SNAPSHOT + GUEST_RESULTS + RATING_STATE + PUBLIC_MATCHES + PLAYER_ACCOUNTS
+        for missing in PUSH:
+            with self.subTest(missing=missing), self.assertRaisesRegex(RuntimeError, "inventory"):
+                restore.archive_plan(toc(full + tuple(entry for entry in PUSH if entry != missing)))
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            restore.archive_plan(toc(BASE + PUSH))
 
     def test_rejects_partial_elo_snapshot_or_snapshot_without_timeline(self):
         full = BASE + MIGRATED + MIGRATED_RLS

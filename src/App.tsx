@@ -57,6 +57,7 @@ import { emptyMatchDetails, MatchDetailsFields, MatchShare } from './views/Publi
 import { PositionPicker } from './views/PositionPicker'
 import InstallPrompt, { InstallAppButton, useInstallPrompt } from './views/InstallPrompt'
 import { clearLocalSession, signInWithGoogle, signOut, supabase } from './lib/supabase'
+import { browserPushEnv, disablePush, syncPushSubscription } from './lib/pushNotifications'
 import { DEMO_USER_ID } from './lib/demoRepository'
 import { browserGuestRepository, GUEST_USER_ID, guestPlayersFromNames, parsePlayerNames, readGuestMode, sampleGuestPlayers, writeGuestMode } from './lib/guestMode'
 import { setGuestRepository } from './lib/repository'
@@ -76,6 +77,12 @@ const MyPlayerPage = lazy(() => import('./views/MyPlayerPage'))
 const PlayerCard = lazy(() => import('./views/PlayerCard'))
 const PlayerAccountLink = lazy(() => import('./views/PlayerAccountLink'))
 const myCardHash = (hash: string) => hash === '#/mi-ficha'
+// A shared device must not keep receiving the previous account's notices: drop its push
+// subscription (server and browser) before signing out, without letting a stuck service worker block it.
+const signOutAndForgetDevice = async () => {
+  await Promise.race([disablePush(browserPushEnv()), new Promise((resolve) => setTimeout(resolve, 3000))])
+  await signOut()
+}
 
 type Tab = 'squad' | 'match' | 'history'
 const isTab = (value: unknown): value is Tab => value === 'squad' || value === 'match' || value === 'history'
@@ -482,6 +489,8 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
     const sync = (id: string | null) => {
       if (!live) return
       if (actor.current !== id) setAdminAccess(null)
+      // Refresh this device's push subscription for the signed-in account (never prompts).
+      if (id && actor.current !== id) void syncPushSubscription(browserPushEnv(), id)
       actor.current = id
       setUserId(id)
       setSessionReady(true)
@@ -533,7 +542,7 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
     const openRoster = () => { if (myCardHash(window.location.hash)) window.location.hash = ''; setMyCardRoute(false) }
     return <Suspense fallback={<main className="app-shell"><TabLoader label="Abriendo tu ficha…" /></main>}><MyPlayerPage key={userId} token={cardToken}
       themeControl={<ThemeSelector preference={themePreference} onChange={changeThemePreference} />} onOpenRoster={openRoster}
-      onLogout={() => { void signOut().catch((error) => setMessage(error instanceof Error ? error.message : 'No se pudo cerrar sesión.')) }}
+      onLogout={() => { void signOutAndForgetDevice().catch((error) => setMessage(error instanceof Error ? error.message : 'No se pudo cerrar sesión.')) }}
       renderCard={(card) => <Suspense fallback={<TabLoader label="Armando tu figurita…" />}><PlayerCard heading="Tu figurita" card={myPlayerCardModel(card)} /></Suspense>} /></Suspense>
   }
   if (adminRoute) {
@@ -1268,7 +1277,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     if (guest) { guest.onExit(); return }
     if (!supabase) { setMessage('Estás en modo demo: no hay sesión que cerrar.'); return }
     setSaving(true)
-    try { await signOut(); setAccountOpen(false) } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo cerrar sesión.') } finally { setSaving(false) }
+    try { await signOutAndForgetDevice(); setAccountOpen(false) } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo cerrar sesión.') } finally { setSaving(false) }
   }
   // Deletion errors stay in the dialog; on success the local session is cleared and the landing page returns.
   const deleteAccount = async () => {
@@ -1451,7 +1460,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       accountLink={rosterId ? <Suspense fallback={<TabLoader label="Cargando cuenta…" />}><PlayerAccountLink key={detailPlayer.id} rosterId={rosterId} player={players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer} /></Suspense> : undefined} /></Suspense>}
     {previewPlayer && <PlayerPreviewSheet player={players.find(({ id }) => id === previewPlayer.id) ?? previewPlayer} onClose={() => setPreviewPlayer(null)} onOpenDetail={(player) => { setPreviewPlayer(null); void openPlayerDetail(player) }} />}
     {ratingInfoOpen && <RatingInfo onClose={() => setRatingInfoOpen(false)} />}
-    {accountOpen && <AccountDialog busy={saving} onClose={() => setAccountOpen(false)} onSignOut={() => void logout()} loadPreview={loadAccountDeletionPreview} onDelete={deleteAccount} />}
+    {accountOpen && <AccountDialog userId={userId ?? ''} busy={saving} onClose={() => setAccountOpen(false)} onSignOut={() => void logout()} loadPreview={loadAccountDeletionPreview} onDelete={deleteAccount} />}
     {guest && loginGate && <LoginGateDialog reason={loginGate} playerCount={active.length} onClose={() => setLoginGate(null)} onLogin={() => { setLoginGate(null); guest.onLogin() }} />}
     {accessOpen && <RosterAccessDialog actorRole={rosterRole} entries={accessEntries} loading={accessLoading} loadError={accessLoadError} inviteError={accessActionError} inviting={inviting} actionUserId={actionUserId} onClose={closeAccess} onInvite={(role) => void invite(role)} onChangeRole={(entry, role) => void changeAccess(entry, role)} onRemove={(entry) => void changeAccess(entry, 'remove')} onTransfer={(entry) => void changeAccess(entry, 'transfer')} />}
     {confirmSheet}
