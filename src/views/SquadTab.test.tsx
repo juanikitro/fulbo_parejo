@@ -31,3 +31,14 @@ it('shows uncertainty with a certainty badge and gates the assessment on three p
   expect(html).toContain('Confiable')
   expect(html).toContain('Recién llegado')
 })
+
+it('offers search, sorting and filters for every player attribute', () => {
+  const noop = () => {}
+  const players: Player[] = [{ id: 'ana', name: 'Ana', baseRating: 7, learnedRating: 7, eloSeed: 7, preferredPosition: 'DFC', secondaryPosition: 'MC', icon: '⚽', color: '#000000' }]
+  const html = renderToStaticMarkup(<SquadTab players={players} activePlayers={players} latestOffsets={new Map()} onCreatePlayer={noop} onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} onAssessRatings={noop} />)
+  for (const label of ['Buscar jugador', 'Ordenar por', 'Posición', 'Certeza', 'Último partido', 'Media mínima', 'Media máxima']) expect(html).toContain(`<span>${label}</span>`)
+  expect(html).toContain('Mediocampistas')
+  expect(html).toContain('Sin posición')
+  expect(html).toContain('DFC · Defensor central / MC')
+  expect(html).not.toContain('Limpiar filtros')
+})
