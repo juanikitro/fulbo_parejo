@@ -48,7 +48,7 @@ it('names the stand-in keeper and the rating used to balance him', () => {
   const player = (id: string, rating: number, preferredPosition?: Player['preferredPosition'], secondaryPosition?: Player['secondaryPosition']): Player =>
     ({ id, name: id, baseRating: rating, learnedRating: rating, eloSeed: rating, preferredPosition, secondaryPosition, icon: '⚽', color: '#000000' })
   const proposal = createMatchProposal([player('keeper', 5, 'PO'), player('star', 9, 'DFC', 'PO'), player('strong', 8), player('weak', 4)])
-  expect(describeMatchProposal(proposal).criteria.join(' ')).toContain('star ataja con su posición secundaria; para el balance cuenta como 4.50, 0.50 por debajo del arquero rival.')
+  expect(describeMatchProposal(proposal).criteria.join(' ')).toContain('star ataja con su posición secundaria; para el balance cuenta como 4.50, 10% por debajo del arquero rival.')
 })
 
 it('lists players moved to their secondary outfield position', () => {

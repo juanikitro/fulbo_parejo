@@ -48,7 +48,7 @@ export function buildPlayerLinkUrl(origin: string, pathname: string, token: stri
 
 export function buildWhatsAppPlayerLinkUrl(linkUrl: string, playerName: string) {
   const url = new URL('https://wa.me/')
-  url.searchParams.set('text', `${playerName}, este es tu link para ver tu ficha en Fulbo Parejo. Abrilo, iniciá sesión con Google y vas a ver tu figurita, tu evolución y tus partidos. Es personal y vale 3 días: ${linkUrl}`)
+  url.searchParams.set('text', `${playerName}, este es tu link para ver tu ficha en Fulbo Parejo. Abrilo, iniciá sesión con Google y vas a ver tu figurita, tu evolución y tus partidos, y vas a poder armar equipos con el plantel. Es personal y vale 3 días: ${linkUrl}`)
   return url.toString()
 }
 

@@ -123,3 +123,18 @@ export async function shareTeamsImage(blob: Blob, text: string, env: ShareEnv = 
   download(blob, 'equipos.png')
   return 'downloaded'
 }
+
+type MatchShareEnv = ShareEnv & { copy?: (text: string) => Promise<void> }
+
+/**
+ * Shares the teams image with the public match link written in the text. Some apps (WhatsApp on
+ * iOS, for one) drop the text when a file is shared, so the link is also copied to the clipboard
+ * first; the caller tells the user it can be pasted.
+ */
+export async function shareMatchImage(blob: Blob, text: string, link: string | undefined, env: MatchShareEnv = { ...browserShareEnv(), copy: (value) => navigator.clipboard.writeText(value) }) {
+  let linkCopied = false
+  if (link && env.copy) {
+    try { await env.copy(link); linkCopied = true } catch { linkCopied = false }
+  }
+  return { outcome: await shareTeamsImage(blob, text, env), linkCopied }
+}

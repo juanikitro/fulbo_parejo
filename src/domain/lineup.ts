@@ -5,7 +5,8 @@ export const LINE_POSITION_PENALTY = 0.16
 export const EXACT_POSITION_PENALTY = 0.08
 export const SHAPE_PENALTY = 0.06
 export const SECONDARY_ROLE_COST = 0.05
-export const STAND_IN_KEEPER_DISCOUNT = 0.5
+// A field player in goal is usually a weaker keeper than the rival's: he counts this fraction below him.
+export const STAND_IN_KEEPER_DISCOUNT = 0.1
 
 export type LineupMember = { preferredPosition?: Position; secondaryPosition?: Position; rating?: number }
 export type LineupRole = { position: Position; source: 'primary' | 'secondary' }
@@ -159,6 +160,6 @@ export const medianRating = (ratings: readonly number[]) => {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
 }
 
-// A field player in goal is not judged by his field rating: just below the rival keeper, or mid-table without one.
+// A field player in goal is not judged by his field rating: a percentage below the rival keeper, or mid-table without one.
 export const standInKeeperRating = (opponentKeeperRating: number | undefined, callupMedian: number) =>
-  opponentKeeperRating === undefined ? callupMedian : opponentKeeperRating - STAND_IN_KEEPER_DISCOUNT
+  opponentKeeperRating === undefined ? callupMedian : opponentKeeperRating * (1 - STAND_IN_KEEPER_DISCOUNT)

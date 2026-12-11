@@ -27,7 +27,7 @@ import { parseStartupIntent, resolveStartupIntent, stripStartupParams } from './
 import { useDelegatedLongPress } from './lib/longPress'
 import { useDragSwap, type DragItem } from './lib/dragSwap'
 import { useWakeLock } from './lib/wakeLock'
-import { renderTeamsImage, shareTeamsImage } from './lib/teamsImage'
+import { renderTeamsImage, shareMatchImage } from './lib/teamsImage'
 import { PlayerPreviewSheet } from './views/PlayerPreviewSheet'
 import { useConfirm } from './views/ConfirmSheet'
 import { GoalStepper } from './views/GoalStepper'
@@ -38,7 +38,7 @@ import { certaintyLabel, certaintyLevel, priorHint, resolvePrior, type PriorConf
 import { isGoalkeeper, operationalRating, type MatchProposal, type Player, type Position, type Team } from './domain/types'
 import type { ProposalPlayer } from './domain/matchProposalContract'
 import { playerColors, playerIcons } from './data/catalog'
-import { formatMatchShareText, formatMatchShareTitle, formatSharedPlayerName, formatShareMovement } from './lib/matchShare'
+import { formatMatchShareText, formatMatchShareTitle, formatSharedPlayerName } from './lib/matchShare'
 import { acceptRosterInvitation, applyRatingAssessment, createPlayer, createRoster, createRosterInvitation, deleteMyAccount, findExistingRosterId, getRosterRole, listRosterAccess, loadAccountDeletionPreview, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, loadProposalCatalog, manageMatchHistory, recordGuestMatch, recordMatch, renameRoster, resetPlayerLearning, removeRosterAccess, setArchived, transferRosterOwnership, updatePlayer, updateRosterAccessRole, listMyPlayers, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
 import { authErrorMessage } from './lib/authCallback'
 import { isTransientError, retry } from './lib/retry'
@@ -53,7 +53,7 @@ import AccountDialog from './views/AccountDialog'
 import RosterNameEditor from './views/RosterNameEditor'
 import RosterSwitcher, { RosterSwitchConfirm } from './views/RosterSwitcher'
 import MatchGuestEditor from './views/MatchGuestEditor'
-import { emptyMatchDetails, MatchDetailsFields, PublicMatchLink } from './views/PublicMatchShare'
+import { emptyMatchDetails, MatchDetailsFields, MatchShare } from './views/PublicMatchShare'
 import { PositionPicker } from './views/PositionPicker'
 import InstallPrompt, { InstallAppButton, useInstallPrompt } from './views/InstallPrompt'
 import { clearLocalSession, signInWithGoogle, signOut, supabase } from './lib/supabase'
@@ -290,7 +290,7 @@ export function ResultEditor({ result, goalDifference, saving, participants, per
   const resultLabel = result === 'teamOne' ? '🏳️ Ganó Claro' : result === 'teamTwo' ? '🌑 Ganó Oscuro' : '🤝 Empate'
   const sheet = useSheet<HTMLElement>(onClose)
   return <div className="modal-backdrop" onMouseDown={onClose}>
-    <section ref={sheet} className="result-modal" role="dialog" aria-modal="true" aria-labelledby="result-editor-title" onMouseDown={(event) => event.stopPropagation()}>
+    <section ref={sheet} className="result-modal result-editor-modal" role="dialog" aria-modal="true" aria-labelledby="result-editor-title" onMouseDown={(event) => event.stopPropagation()}>
       <div className="sheet-grab" aria-hidden="true" />
       <div className="form-heading"><div><p className="eyebrow">3 · RESULTADO</p><h2 id="result-editor-title">Registrar partido</h2></div><button type="button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       {onResultChange ? <div className="modal-result-actions"><button type="button" className={result === 'teamOne' ? 'selected orange-result' : 'orange-result'} onClick={() => onResultChange('teamOne')}>Ganó Claro</button><button type="button" className={result === 'draw' ? 'selected draw-result' : 'draw-result'} onClick={() => onResultChange('draw')}>Empate</button><button type="button" className={result === 'teamTwo' ? 'selected blue-result' : 'blue-result'} onClick={() => onResultChange('teamTwo')}>Ganó Oscuro</button></div> : <p className="result-choice">{resultLabel}</p>}
@@ -310,7 +310,7 @@ function RatingInfo({ onClose }: { onClose: () => void }) {
       <div className="form-heading"><div><p className="eyebrow">GUÍA DEL SISTEMA</p><h2 id="rating-info-title">Cómo funciona Fulbo Parejo</h2></div><button type="button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <div className="rating-info-content">
         <section><h3>La media y su incertidumbre</h3><p>Cada jugador tiene una <strong>media</strong> (cuánto se estima que rinde) y una <strong>incertidumbre</strong> (cuán segura es esa estimación). Los jugadores nuevos arrancan con mucha incertidumbre; los habituales, con poca.</p><p>La <strong>media inicial</strong> es el punto de partida y pesa cada vez menos a medida que se acumulan partidos. La media que usa Nuevo partido para equilibrar los equipos es la media actual.</p></section>
-        <section><h3>Cómo se arman los equipos</h3><p>La app divide a los convocados en dos equipos de la misma cantidad y busca reducir al mínimo la diferencia entre sus medias operativas.</p><p><strong>Posiciones y arqueros:</strong> se tienen en cuenta como un ajuste suave. Si hay dos o más PO, intenta dejar uno por equipo; si hay uno solo, compensa al equipo que queda sin arquero. Las demás posiciones ayudan a repartir líneas y puestos, pero no son una formación obligatoria.</p><p><strong>Cantidad impar:</strong> prueba dejar fuera a cada convocado y elige al no asignado que permite el armado más equilibrado. No aplica rotación automática.</p></section>
+        <section><h3>Cómo se arman los equipos</h3><p>La app divide a los convocados en dos equipos de la misma cantidad y busca reducir al mínimo la diferencia entre sus medias operativas.</p><p><strong>Posiciones:</strong> se tienen en cuenta como un ajuste suave. Ayudan a repartir líneas y puestos, pero no son una formación obligatoria.</p><p><strong>Arqueros:</strong> si hay dos o más PO, deja uno por equipo. Si hay uno solo, al otro equipo le ataja quien tenga PO como posición secundaria. Ese suplente no cuenta con su media de campo: vale un 10% menos que el arquero rival, porque un jugador de campo suele atajar peor. Si un equipo no tiene a nadie que ataje, pierde un 8% de la media mediana de la convocatoria. Al ser porcentajes, se adaptan a cualquier nivel de medias.</p><p><strong>Orden de medias:</strong> el equipo con peor arquero termina con la media más alta: sin arquero, por encima de arquero suplente, y este por encima de arquero titular. Si los dos equipos tienen arquero titular, empareja las medias lo más posible.</p><p><strong>Cantidad impar:</strong> prueba dejar fuera a cada convocado y elige al no asignado que permite el armado más equilibrado. No aplica rotación automática.</p></section>
         <section><h3>Cómo se actualizan las medias</h3><p>Después de cada partido, la app compara la diferencia de goles que esperaba (según las medias promedio de cada equipo) con la real, y mueve a todos en proporción a su incertidumbre: los nuevos se mueven rápido y los habituales despacio.</p><p>Las goleadas tienen un tope para que un resultado extremo no descontrole las medias. Cuando no se cargó la diferencia de goles, el resultado cuenta como una victoria o derrota corta.</p></section>
         <section><h3>Cómo jugó cada uno</h3><p>La valoración individual reparte el crédito <strong>dentro de cada equipo</strong>: quien jugó muy bien se lleva una parte mayor del resultado y quien jugó muy mal, menor. Se compensa dentro del equipo, así que no infla ni deflaciona la escala general.</p></section>
         <section><h3>Reajustar medias</h3><p>El botón <strong>Reajustar medias</strong> en Plantel te deja ordenar a los jugadores comparándolos de a dos. El orden se suma como evidencia extra, no pisa las medias: quienes tienen más incertidumbre se mueven más.</p></section>
@@ -366,77 +366,6 @@ function Pitch({ team, opponent }: { team: PitchTeam; opponent: PitchTeam }) {
 function downloadJson(players: Player[]) {
   const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), players }, null, 2)], { type: 'application/json' }))
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'fulbo-matchmaking.json'; anchor.click(); URL.revokeObjectURL(url)
-}
-
-async function shareMatch(teamOne: PitchTeam, teamTwo: PitchTeam, options: {
-  rosterName?: string
-  latestOffsets?: ReadonlyMap<string, number>
-  unassigned?: PitchPlayer
-  header?: string
-}) {
-  // The optional venue/time line sits under the title and pushes the rest down.
-  const headerOffset = options.header ? 46 : 0
-  const rosterHeight = Math.max(teamOne.players.length, teamTwo.players.length) * 36
-  const pitchTop = 286 + headerOffset + rosterHeight + (options.unassigned ? 32 : 0)
-  const text = formatMatchShareText(teamOne, teamTwo, options.unassigned, { header: options.header })
-  const canvas = document.createElement('canvas'); canvas.width = 1080; canvas.height = pitchTop + 760
-  const context = canvas.getContext('2d')
-  if (!context) { await navigator.clipboard?.writeText(text); return }
-  context.fillStyle = '#102e22'; context.fillRect(0, 0, canvas.width, canvas.height)
-  context.font = '900 58px Archivo Black, system-ui'
-  const fulboWidth = context.measureText('Fulbo').width
-  const wordmarkLeft = 540 - (fulboWidth + context.measureText('Parejo').width) / 2
-  context.textAlign = 'left'
-  context.fillStyle = '#fff5d6'; context.fillText('Fulbo', wordmarkLeft, 80)
-  context.fillStyle = '#ef4444'; context.fillText('Parejo', wordmarkLeft + fulboWidth, 80)
-  context.fillStyle = '#c9d7bf'; context.font = '700 24px Manrope, system-ui'; context.textAlign = 'center'
-  context.fillText(formatMatchShareTitle(options.rosterName), 540, 120, 940)
-  if (options.header) { context.fillStyle = '#f2b13f'; context.font = '800 30px Manrope, system-ui'; context.fillText(options.header, 540, 162, 940) }
-  const drawPitch = (team: PitchTeam, opponent: PitchTeam, left: number, accent: string) => {
-    const top = pitchTop; const size = 400
-    context.fillStyle = '#20744b'; context.fillRect(left, top, size, 690)
-    context.fillStyle = '#1a6741'; for (let stripe = 0; stripe < 8; stripe += 2) context.fillRect(left + stripe * 50, top, 50, 690)
-    context.strokeStyle = '#d9f2c3'; context.lineWidth = 7; context.strokeRect(left + 8, top + 8, size - 16, 674); context.beginPath(); context.moveTo(left, top + 345); context.lineTo(left + size, top + 345); context.stroke(); context.beginPath(); context.arc(left + 200, top + 345, 60, 0, Math.PI * 2); context.stroke()
-    const title = team.operationalRating === undefined ? team.name : `${team.name} · ${fmt(team.operationalRating / team.players.length)}`
-    context.fillStyle = accent; context.fillRect(left, pitchTop - 78, size, 54); context.fillStyle = '#172018'; context.font = '900 28px Manrope, system-ui'; context.fillText(title, left + 200, pitchTop - 41, 376)
-    const players = pitchLineup(team, opponent)
-    players.forEach((player) => {
-      const coordinate = pitchCoordinates(player, players)
-      const x = left + (coordinate.left / 100) * size; const y = top + (coordinate.top / 100) * 690
-      context.fillStyle = player.color; context.beginPath(); context.arc(x, y, 27, 0, Math.PI * 2); context.fill(); context.strokeStyle = '#fffbed'; context.lineWidth = 4; context.stroke()
-      context.fillStyle = '#172018'; context.font = '22px system-ui'; context.fillText(player.icon, x, y + 8)
-      context.fillStyle = '#fffbed'; context.font = '800 16px Manrope, system-ui'; context.fillText(pitchLabel(player), x, y - 39, 110)
-    })
-  }
-  const drawRoster = (team: PitchTeam, left: number) => {
-    context.textAlign = 'left'; context.fillStyle = '#fff5d6'; context.font = '800 26px Manrope, system-ui'
-    team.players.forEach((player, index) => {
-      const y = 164 + headerOffset + index * 36
-      const label = `• ${formatSharedPlayerName(player)}`
-      const movement = player.kind === 'guest' ? null : formatShareMovement(options.latestOffsets?.get(player.id))
-      context.fillStyle = '#fff5d6'; context.fillText(label, left, y, movement ? 300 : 400)
-      if (movement) {
-        context.fillStyle = movement.color
-        context.fillText(movement.text, left + Math.min(context.measureText(label).width, 300) + 14, y, 86)
-      }
-    })
-    context.textAlign = 'center'
-  }
-  drawRoster(teamOne, 70); drawRoster(teamTwo, 610)
-  if (options.unassigned) {
-    context.fillStyle = '#fff5d6'; context.font = '800 24px Manrope, system-ui'
-    context.fillText(`Sin asignar: ${formatSharedPlayerName(options.unassigned)}`, 540, 164 + headerOffset + rosterHeight, 940)
-  }
-  drawPitch(teamOne, teamTwo, 70, '#ffb36e'); drawPitch(teamTwo, teamOne, 610, '#9dc4ff')
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
-  const file = blob && new File([blob], 'partido.png', { type: 'image/png' })
-  if (file && navigator.share && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return }
-    catch (error) { if (error instanceof DOMException && error.name === 'AbortError') return }
-  }
-  try { await navigator.clipboard?.writeText(text) }
-  catch (error) { if (!blob) throw error }
-  if (blob) { const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'partido.png'; anchor.click(); URL.revokeObjectURL(url) }
 }
 
 type MatchSide = 'teamOne' | 'teamTwo'
@@ -1013,17 +942,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       else setMessage(error instanceof Error ? error.message : 'No se pudo armar el partido.')
     }
   }
-  const shareProposal = () => {
-    if (!match) return
-    const display = officialProposal ?? projectDraftShare(match)
-    void shareMatch(display.teamOne, display.teamTwo, {
-      rosterName,
-      latestOffsets: officialProposal ? latestOffsets : undefined,
-      unassigned: officialProposal ? undefined : display.unassigned,
-      header: formatMatchHeader(matchDetails),
-    }).catch(() => setMessage('No se pudo compartir el partido.'))
-  }
-  const shareImage = async () => {
+  const shareImage = async (link?: string) => {
     if (!match) return
     const display = officialProposal ?? projectDraftShare(match)
     try {
@@ -1038,7 +957,11 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
         unassigned: display.unassigned ? formatSharedPlayerName(display.unassigned) : undefined,
       })
       if (!blob) { setMessage('No se pudo armar la imagen.'); return }
-      if (await shareTeamsImage(blob, formatMatchShareText(display.teamOne, display.teamTwo, display.unassigned)) === 'downloaded') setMessage('Imagen de los equipos descargada.')
+      const text = formatMatchShareText(display.teamOne, display.teamTwo, display.unassigned, { header: formatMatchHeader(matchDetails), link })
+      const { outcome, linkCopied } = await shareMatchImage(blob, text, link)
+      if (outcome === 'cancelled') return
+      if (linkCopied) setMessage(outcome === 'downloaded' ? 'Imagen descargada. El link del partido quedó copiado: pegalo en el grupo.' : 'El link del partido también quedó copiado, por si no aparece en el mensaje.')
+      else if (outcome === 'downloaded') setMessage('Imagen de los equipos descargada.')
     } catch { setMessage('No se pudo compartir la imagen.') }
   }
   const swapDirectly = (oneId: string, twoId: string) => {
@@ -1501,10 +1424,10 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
         </section>
         {match.unassigned && <p className="unassigned">Sin asignar: <strong>{formatSharedPlayerName(match.unassigned)}</strong></p>}
         <section className="panel pitch-panel">
-          <div className="panel-heading"><div><p className="eyebrow">2 · PIZARRA</p><h2>Cancha del partido</h2></div><div className="pitch-share-actions"><button type="button" onClick={shareProposal}>Compartir ↗</button><button type="button" onClick={() => void shareImage()}>Compartir imagen</button></div></div>
+          <div className="panel-heading"><div><p className="eyebrow">2 · PIZARRA</p><h2>Cancha del partido</h2></div></div>
           <MatchDetailsFields details={matchDetails} onChange={setMatchDetails} />
           <div className="pitches"><Pitch team={match.teamOne} opponent={match.teamTwo} /><Pitch team={match.teamTwo} opponent={match.teamOne} /></div>
-          {canManageRatings && rosterId && <PublicMatchLink rosterId={rosterId} match={match} chemistryPairs={chemistryPairs} details={matchDetails} onMessage={setMessage} />}
+          <MatchShare rosterId={canManageRatings ? rosterId ?? undefined : undefined} match={match} chemistryPairs={chemistryPairs} details={matchDetails} onShare={shareImage} onMessage={setMessage} />
         </section>
         {canManageRatings && <section className="panel result"><p className="eyebrow">3 · RESULTADO</p>
           {recordableMatch ? <>
