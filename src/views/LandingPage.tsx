@@ -107,7 +107,7 @@ export default function LandingPage({ onLogin, themeControl }: { onLogin: () => 
     <section className="landing-wrap landing-section">
       <p className="landing-eyebrow">EL RENDIMIENTO</p>
       <h3 className="landing-title">No todos jugaron el mismo partido</h3>
-      <p className="landing-body">Al cargar el resultado le ponés nota a cada uno. La nota no inventa puntos: estira o achica el cambio de Elo que ya le tocaba.</p>
+      <p className="landing-body">Al cargar el resultado le ponés nota a cada uno. La nota reparte el mérito dentro del equipo: no infla ni desinfla las medias del plantel.</p>
       <dl className="landing-rows landing-ladder">{performanceLadder.map((level, index) => <div key={level.label}><dt><span className={`landing-dot performance-${index}`} aria-hidden="true">{level.symbol}</span>{level.label}</dt><dd>{level.detail}</dd></div>)}</dl>
     </section>
 

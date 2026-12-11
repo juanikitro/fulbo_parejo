@@ -1,6 +1,8 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { performanceLevels } from '../domain/elo'
-import { operationalRating, type Player } from '../domain/types'
+import { certaintyLabel } from '../domain/initialRating'
+import { inferRatingScale } from '../domain/elo'
+import type { Player } from '../domain/types'
 import type { PlayerMatchHistoryEntry } from '../lib/repository'
 import { PlayerStatistics } from './Statistics'
 
@@ -45,12 +47,11 @@ export default function PlayerDetail({ player, history, loading, error, saving, 
       </div>
       <div className="player-detail-summary">
         <span style={{ backgroundColor: player.color }} aria-hidden="true">{player.icon}</span>
-        <div><strong>{fmt(operationalRating(player))}</strong><small>media operativa</small></div>
+        <div><strong>{fmt(player.learnedRating)}{player.ratingSd !== undefined && <small className="rating-sd"> ± {fmt(player.ratingSd)}</small>}</strong><small>Media actual{player.ratingSd !== undefined ? ` · ${certaintyLabel(player.ratingSd, inferRatingScale([player]))}` : ''}</small></div>
         <div><strong>{fmt(player.baseRating)}</strong><small>media inicial</small></div>
-        <div><strong>{fmt(player.learnedRating)}</strong><small>media aprendida</small></div>
       </div>
       {onReset && <div className="player-rating-reset player-rating-reset-inline">
-        <p className="muted">Iguala la media aprendida a la inicial sin borrar los partidos.</p>
+        <p className="muted">Iguala la media actual a la inicial sin borrar los partidos.</p>
         <button type="button" className="cancel-button" disabled={saving} onClick={onReset}>Reiniciar media aprendida</button>
       </div>}
       {!error && <PlayerStatistics history={history} loading={loading} />}
@@ -67,6 +68,7 @@ export default function PlayerDetail({ player, history, loading, error, saving, 
             </div>
             <div className="player-match-metrics">
               <small className={`performance-badge performance-${entry.performanceRating + 2}`}>{performanceLevels.find((level) => level.value === entry.performanceRating)?.label}</small>
+              {entry.ratingAfter !== null && <small>Media después: {fmt(entry.ratingAfter)}</small>}
               <small className={`rating-offset ${entry.offset > 0 ? 'positive-offset' : entry.offset < 0 ? 'negative-offset' : ''}`}>{entry.offset > 0 ? '+' : ''}{fmt(entry.offset)}</small>
             </div>
           </li>)}</ol> : <p className="muted">Todavía no jugó partidos registrados.</p>}

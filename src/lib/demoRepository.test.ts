@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { previewAssessment } from '../domain/ratingAssessment'
 import { createDemoRepository, DEMO_ROSTER_ID, DEMO_USER_ID, type DemoStorage } from './demoRepository'
 
 const memoryStorage = (): DemoStorage => {
@@ -33,5 +34,25 @@ describe('demo repository', () => {
     const demo = createDemoRepository(memoryStorage())
     await expect(demo.recordMatch()).rejects.toThrow('modo demo')
     expect(await demo.loadHistory(DEMO_ROSTER_ID)).toEqual({ entries: [], hasMore: false })
+  })
+
+  it('stores the prior uncertainty of a created player', async () => {
+    const demo = createDemoRepository(memoryStorage())
+    const created = await demo.createPlayer(DEMO_ROSTER_ID, { name: 'Prior', baseRating: 60, learnedRating: 60, eloSeed: 60, priorSd: 7.5, ratingSd: 7.5, icon: '⚽', color: '#000000' })
+    expect((await demo.loadPlayers(DEMO_ROSTER_ID)).find(({ id }) => id === created.id)).toMatchObject({ priorSd: 7.5, ratingSd: 7.5 })
+  })
+
+  it('applies a rating assessment as a Bayesian observation and persists it', async () => {
+    const storage = memoryStorage()
+    const demo = createDemoRepository(storage)
+    const players = await demo.loadPlayers(DEMO_ROSTER_ID)
+    const target = players[0]
+    const sd = target.ratingSd ?? target.priorSd ?? 1
+    const expected = previewAssessment(target.learnedRating, sd, target.learnedRating + 1, 0.5)
+    const updated = await demo.applyRatingAssessment(DEMO_ROSTER_ID, new Map([[target.id, target.learnedRating + 1]]))
+    expect(updated.find(({ id }) => id === target.id)).toMatchObject({ learnedRating: expected.mean, ratingSd: expected.sd })
+    expect(updated).toHaveLength(players.length)
+    const reloaded = await createDemoRepository(storage).loadPlayers(DEMO_ROSTER_ID)
+    expect(reloaded.find(({ id }) => id === target.id)?.learnedRating).toBe(expected.mean)
   })
 })

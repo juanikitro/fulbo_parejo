@@ -23,6 +23,8 @@ export type Player = {
   baseRating: number
   learnedRating: number
   eloSeed: number
+  priorSd?: number
+  ratingSd?: number
   preferredPosition?: Position
   secondaryPosition?: Position
   icon: string
@@ -50,5 +52,5 @@ export type MatchProposal = {
   }
 }
 
-export const operationalRating = (player: Player) =>
-  player.baseRating * 0.4 + player.learnedRating * 0.6
+// The learned rating is the posterior mean, so it is already the rating that counts.
+export const operationalRating = (player: Player) => player.learnedRating

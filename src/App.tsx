@@ -1,7 +1,7 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { chemistryPairsFromHistory, chemistryScores, type ChemistryPair, type PairChemistry } from './domain/chemistry'
 import { groupCallupPlayers } from './domain/callup'
-import { performanceLevels, type PerformanceRating, type RecordedResult } from './domain/elo'
+import { inferRatingScale, performanceLevels, type PerformanceRating, type RecordedResult } from './domain/elo'
 import { buildSubstitutionDraft, type SubstitutionSlot } from './domain/historySubstitutions'
 import { parseInitialRating, requestedBaseRating } from './domain/initialRating'
 import { createMatchProposal, findComparableSwap } from './domain/matchmaking'
@@ -12,11 +12,12 @@ import { describeMatchProposal } from './domain/matchmakingExplanation'
 import { noTeamAssignments, swapDraftPlayers, TeamAssignmentError, type DraftTeam, type TeamAssignments } from './domain/teamAssignments'
 import { TeamAssignmentControls } from './views/TeamAssignmentControls'
 import HistorySubstitutions from './views/HistorySubstitutions'
+import { certaintyLabel, priorHint, resolvePrior, type PriorConfidence, type PriorMode } from './domain/initialRating'
 import { isGoalkeeper, operationalRating, type MatchProposal, type Player, type Position, type Team } from './domain/types'
 import type { ProposalPlayer } from './domain/matchProposalContract'
 import { playerColors, playerIcons } from './data/catalog'
 import { formatMatchShareText, formatMatchShareTitle, formatSharedPlayerName, formatShareMovement } from './lib/matchShare'
-import { acceptRosterInvitation, createPlayer, createRoster, createRosterInvitation, findExistingRosterId, getRosterRole, listRosterAccess, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, loadProposalCatalog, manageMatchHistory, recordMatch, renameRoster, resetPlayerLearning, removeRosterAccess, setArchived, transferRosterOwnership, updatePlayer, updateRosterAccessRole, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
+import { acceptRosterInvitation, applyRatingAssessment, createPlayer, createRoster, createRosterInvitation, findExistingRosterId, getRosterRole, listRosterAccess, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, loadProposalCatalog, manageMatchHistory, recordMatch, renameRoster, resetPlayerLearning, removeRosterAccess, setArchived, transferRosterOwnership, updatePlayer, updateRosterAccessRole, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
 import { authErrorMessage } from './lib/authCallback'
 import { isTransientError, retry } from './lib/retry'
 import { adminHash } from './admin/metrics'
@@ -34,6 +35,7 @@ import { DEMO_USER_ID } from './lib/demoRepository'
 
 const SquadTab = lazy(() => import('./views/SquadTab'))
 const HistoryTab = lazy(() => import('./views/HistoryTab'))
+const RatingAssessment = lazy(() => import('./views/RatingAssessment'))
 const PlayerDetail = lazy(() => import('./views/PlayerDetail'))
 const PlayerChemistryPanel = lazy(() => import('./views/PlayerChemistryPanel'))
 const LandingPage = lazy(() => import('./views/LandingPage'))
@@ -46,7 +48,10 @@ const themeStorageKey = 'fulbo-parejo-theme-preference'
 // Railway puts the API services to sleep when idle; the first requests after waking fail with 502/503 for a few seconds.
 const rosterLoadRetry = { delaysMs: [1000, 2000, 3000, 4000, 5000], shouldRetry: isTransientError }
 const fmt = (value: number) => value.toFixed(2)
-const blankDraft = { name: '', baseRating: '50', preferredPosition: '', secondaryPosition: '', icon: playerIcons[0], color: playerColors[0] }
+const blankDraft = {
+  name: '', baseRating: '50', preferredPosition: '', secondaryPosition: '', icon: playerIcons[0], color: playerColors[0],
+  priorMode: 'number' as PriorMode, confidence: 'medium' as PriorConfidence, anchorAbove: '', anchorBelow: '', votes: [] as string[], voteInput: '',
+}
 const performanceSymbols: Record<PerformanceRating, string> = { '-2': '↓', '-1': '↘', 0: '−', 1: '↗', 2: '↑' }
 
 function parseGoalDrafts(drafts: ReadonlyMap<string, string>) {
@@ -100,9 +105,69 @@ function NoticeToast({ message, onClose }: { message: string; onClose: () => voi
   return <aside className="notice-toast" role="status" aria-live="polite"><span className="notice-toast-icon" aria-hidden="true">✦</span><p>{message}</p><button type="button" aria-label="Cerrar notificación" onClick={onClose}>×</button></aside>
 }
 
+const priorModes: { value: PriorMode; label: string }[] = [{ value: 'number', label: 'Número' }, { value: 'compare', label: 'Comparar' }, { value: 'votes', label: 'Votos' }]
+const confidenceLevels: { value: PriorConfidence; label: string }[] = [{ value: 'low', label: 'Poco seguro' }, { value: 'medium', label: 'Bastante' }, { value: 'high', label: 'Muy seguro' }]
+const decimal = (value: number) => value.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+// Only for new players: the starting mean comes from a number, a comparison with teammates, or several people's votes.
+function InitialRatingSection({ draft, players, scale, rosterMean, onChange }: { draft: typeof blankDraft; players: readonly Player[]; scale: number; rosterMean: number; onChange: (draft: typeof blankDraft) => void }) {
+  const ranked = [...players].sort((a, b) => b.learnedRating - a.learnedRating || a.name.localeCompare(b.name, 'es-AR'))
+  const ratingOf = (id: string) => players.find((player) => player.id === id)?.learnedRating
+  const above = draft.anchorAbove ? ratingOf(draft.anchorAbove) : undefined
+  const below = draft.anchorBelow ? ratingOf(draft.anchorBelow) : undefined
+  const votes = draft.votes.map(Number)
+  const inconsistent = above !== undefined && below !== undefined && above > below
+  const prior = resolvePrior({ mode: draft.priorMode, value: parseInitialRating(draft.baseRating), confidence: draft.confidence, above, below, votes }, rosterMean, scale)
+  const addVote = () => {
+    const value = Number(draft.voteInput)
+    if (!draft.voteInput.trim() || !Number.isFinite(value) || value < 0 || value > scale) return
+    onChange({ ...draft, votes: [...draft.votes, String(value)], voteInput: '' })
+  }
+  const moveMode = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0
+    if (!step) return
+    event.preventDefault()
+    const next = priorModes[(index + step + priorModes.length) % priorModes.length]!
+    onChange({ ...draft, priorMode: next.value })
+    requestAnimationFrame(() => document.getElementById(`prior-mode-${next.value}`)?.focus())
+  }
+  const anchorSelect = (id: string, label: string, value: string, excluded: string, field: 'anchorAbove' | 'anchorBelow') =>
+    <label className="field-label" htmlFor={id}>{label}<select id={id} value={value} onChange={(event) => onChange({ ...draft, [field]: event.target.value })}>
+      <option value="">Sin elegir</option>
+      {ranked.filter((player) => player.id !== excluded).map((player) => <option key={player.id} value={player.id}>{player.name} · {decimal(player.learnedRating)}</option>)}
+    </select></label>
+  return <fieldset className="picker-field initial-rating">
+    <legend>⭐ Media inicial</legend>
+    <div className="segmented" role="radiogroup" aria-label="Cómo estimar la media inicial">
+      {priorModes.map(({ value, label }, index) => <button type="button" role="radio" id={`prior-mode-${value}`} aria-checked={draft.priorMode === value} tabIndex={draft.priorMode === value ? 0 : -1} className={draft.priorMode === value ? 'selected' : ''} key={value} onKeyDown={(event) => moveMode(event, index)} onClick={() => onChange({ ...draft, priorMode: value })}>{label}</button>)}
+    </div>
+    {draft.priorMode === 'number' && <>
+      <label className="field-label">Media estimada<input type="number" inputMode="decimal" min="0" max={scale} step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
+      <div className="chip-row" role="radiogroup" aria-label="Qué tan seguro estás">{confidenceLevels.map(({ value, label }) => <button type="button" role="radio" aria-checked={draft.confidence === value} className={draft.confidence === value ? 'selected' : ''} key={value} onClick={() => onChange({ ...draft, confidence: value })}>{label}</button>)}</div>
+    </>}
+    {draft.priorMode === 'compare' && <>
+      <p className="muted">Ubicalo entre jugadores que ya conocés. Alcanza con elegir uno solo.</p>
+      {anchorSelect('anchor-above', 'Juega mejor que…', draft.anchorAbove, draft.anchorBelow, 'anchorAbove')}
+      {anchorSelect('anchor-below', 'Juega peor que…', draft.anchorBelow, draft.anchorAbove, 'anchorBelow')}
+      {inconsistent && <p className="detail-error" role="alert">No puede jugar mejor que alguien que juega mejor que él: revisá la elección.</p>}
+    </>}
+    {draft.priorMode === 'votes' && <>
+      <p className="muted">Sumá la media que le pondría cada persona. Con más votos, la estimación es más firme.</p>
+      <div className="vote-entry"><input type="number" inputMode="decimal" min="0" max={scale} step="any" aria-label="Voto de una persona" placeholder={scale === 10 ? "Ej. 6,5" : "Ej. 65"} value={draft.voteInput} onChange={(event) => onChange({ ...draft, voteInput: event.target.value })} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addVote() } }} /><button type="button" className="cancel-button" onClick={addVote}>Sumar voto</button></div>
+      {draft.votes.length > 0 && <ul className="chip-row vote-list" aria-label="Votos cargados">{draft.votes.map((vote, index) => <li key={`${index}-${vote}`}><button type="button" className="vote-chip" aria-label={`Quitar voto ${vote}`} onClick={() => onChange({ ...draft, votes: draft.votes.filter((_, at) => at !== index) })}>{decimal(Number(vote))} ×</button></li>)}</ul>}
+    </>}
+    <div className="prior-result" role="status" aria-live="polite">
+      {prior && !inconsistent
+        ? <><strong>Arranca en {decimal(prior.mean)} ± {decimal(prior.sd)}</strong><span className={`certainty-badge certainty-${certaintyLabel(prior.sd, scale) === 'Confiable' ? 'high' : certaintyLabel(prior.sd, scale) === 'Ajustando' ? 'mid' : 'low'}`}>{certaintyLabel(prior.sd, scale)}</span><small>{priorHint(prior.sd, scale)}</small></>
+        : <small>{draft.priorMode === 'number' ? 'Ingresá una media entre 0 y 100.' : 'Completá los datos para ver con qué media arranca.'}</small>}
+    </div>
+  </fieldset>
+}
+
 function PlayerEditor({
   draft,
   editingPlayer,
+  players,
   saving,
   onClose,
   onSubmit,
@@ -110,6 +175,7 @@ function PlayerEditor({
 }: {
   draft: typeof blankDraft
   editingPlayer: Player | null
+  players: readonly Player[]
   saving: boolean
   onClose: () => void
   onSubmit: (event: React.FormEvent) => void
@@ -120,16 +186,21 @@ function PlayerEditor({
     preferredPosition: position,
     secondaryPosition: !position || draft.secondaryPosition === position ? '' : draft.secondaryPosition,
   })
+  const scale = players.length ? inferRatingScale(players) : 100
+  const rosterMean = players.length ? players.reduce((sum, player) => sum + player.learnedRating, 0) / players.length : scale / 2
+  const previewMean = editingPlayer ? parseInitialRating(draft.baseRating) : resolvePrior({ mode: draft.priorMode, value: parseInitialRating(draft.baseRating), confidence: draft.confidence, above: draft.anchorAbove ? players.find(({ id }) => id === draft.anchorAbove)?.learnedRating : undefined, below: draft.anchorBelow ? players.find(({ id }) => id === draft.anchorBelow)?.learnedRating : undefined, votes: draft.votes.map(Number) }, rosterMean, scale)?.mean ?? null
   return <div className="modal-backdrop" onMouseDown={onClose}>
     <form className="player-form player-modal" role="dialog" aria-modal="true" aria-labelledby="player-editor-title" onMouseDown={(event) => event.stopPropagation()} onSubmit={onSubmit}>
       <div className="form-heading"><div><p className="eyebrow">{editingPlayer ? 'EDITAR JUGADOR' : 'NUEVO JUGADOR'}</p><h2 id="player-editor-title">{editingPlayer ? editingPlayer.name : 'Sumá al plantel'}</h2></div><button type="button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <label className="field-label">🧑 Nombre<input autoFocus placeholder="Ej. Juan" value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} /></label>
-      <label className="field-label">⭐ Media inicial<input type="number" min="0" max="100" step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
+      {editingPlayer
+        ? <label className="field-label">⭐ Media inicial<input type="number" min="0" max="100" step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
+        : <InitialRatingSection draft={draft} players={players} scale={scale} rosterMean={rosterMean} onChange={onChange} />}
       <fieldset className="picker-field"><legend>⚽ Posición preferida</legend><PositionPicker label="Posición preferida" value={draft.preferredPosition as Position | ''} onChange={changePrimary} /></fieldset>
       <fieldset className="picker-field"><legend>Posición secundaria <small>Opcional</small></legend><PositionPicker label="Posición secundaria" value={draft.secondaryPosition as Position | ''} excluded={draft.preferredPosition as Position || undefined} onChange={(position) => onChange({ ...draft, secondaryPosition: position })} /></fieldset>
       <fieldset className="picker-field"><legend>🙂 Ícono</legend><div className="icon-picker player-icon-grid">{playerIcons.map((icon) => <button type="button" className={draft.icon === icon ? 'selected' : ''} aria-label={icon === '🦶' ? 'Usar pie desnudo' : `Usar ${icon}`} aria-pressed={draft.icon === icon} key={icon} onClick={() => onChange({ ...draft, icon })}>{icon}</button>)}</div></fieldset>
       <fieldset className="picker-field"><legend>🎨 Color <span className="color-value">{draft.color}</span></legend><div className="color-picker">{playerColors.map((color) => <button type="button" className={draft.color === color ? 'selected' : ''} aria-label={`Usar color ${color}`} aria-pressed={draft.color === color} key={color} onClick={() => onChange({ ...draft, color })}><i style={{ backgroundColor: color }} /></button>)}</div></fieldset>
-      <div className="player-preview"><span style={{ backgroundColor: draft.color }}>{draft.icon}</span><strong>{draft.name || 'Tu jugador'}</strong><small>{draft.baseRating || '–'} de media</small></div>
+      <div className="player-preview"><span style={{ backgroundColor: draft.color }}>{draft.icon}</span><strong>{draft.name || 'Tu jugador'}</strong><small>{previewMean === null ? '–' : decimal(previewMean)} de media</small></div>
       <button className="save-player" disabled={saving}>{editingPlayer ? 'Guardar cambios ✓' : 'Crear jugador ✓'}</button>
     </form>
   </div>
@@ -182,13 +253,14 @@ function RatingInfo({ onClose }: { onClose: () => void }) {
     <section className="result-modal rating-info-modal" role="dialog" aria-modal="true" aria-labelledby="rating-info-title" onMouseDown={(event) => event.stopPropagation()}>
       <div className="form-heading"><div><p className="eyebrow">GUÍA DEL SISTEMA</p><h2 id="rating-info-title">Cómo funciona Fulbo Parejo</h2></div><button type="button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <div className="rating-info-content">
-        <section><h3>La media que usa la app</h3><p><strong>Media base:</strong> la que cargás manualmente para cada jugador. <strong>Media aprendida:</strong> la que se actualiza después de cada partido.</p><p><strong>Media operativa:</strong> es la que usa Nuevo partido para equilibrar los equipos.</p><p className="rating-formula">40% media base + 60% media aprendida</p></section>
+        <section><h3>La media y su incertidumbre</h3><p>Cada jugador tiene una <strong>media</strong> (cuánto se estima que rinde) y una <strong>incertidumbre</strong> (cuán segura es esa estimación). Los jugadores nuevos arrancan con mucha incertidumbre; los habituales, con poca.</p><p>La <strong>media inicial</strong> es el punto de partida y pesa cada vez menos a medida que se acumulan partidos. La media que usa Nuevo partido para equilibrar los equipos es la media actual.</p></section>
         <section><h3>Cómo se arman los equipos</h3><p>La app divide a los convocados en dos equipos de la misma cantidad y busca reducir al mínimo la diferencia entre sus medias operativas.</p><p><strong>Posiciones y arqueros:</strong> se tienen en cuenta como un ajuste suave. Si hay dos o más PO, intenta dejar uno por equipo; si hay uno solo, compensa al equipo que queda sin arquero. Las demás posiciones ayudan a repartir líneas y puestos, pero no son una formación obligatoria.</p><p><strong>Cantidad impar:</strong> prueba dejar fuera a cada convocado y elige al no asignado que permite el armado más equilibrado. No aplica rotación automática.</p></section>
-        <section><h3>Cómo funciona el Elo</h3><p>Antes del partido se comparan las medias operativas promedio de ambos equipos. Ganarle a un equipo que era favorito suma más; perder contra uno más fuerte resta menos.</p><p>El empate también modifica las medias: el equipo que llegaba como menos favorito puede subir y el favorito bajar.</p><p><strong>Diferencia de goles:</strong> una victoria más amplia aumenta el cambio de Elo de forma gradual, con un tope para que una goleada no descontrole las medias.</p></section>
-        <section><h3>Cómo jugó cada uno</h3><p>Al registrar el resultado, la valoración individual ajusta solamente el cambio de Elo de ese jugador en ese partido.</p><ul className="performance-explanation"><li><strong>Muy mal:</strong> 50% de lo que suma o 150% de lo que resta.</li><li><strong>Mal:</strong> 75% de lo que suma o 125% de lo que resta.</li><li><strong>Normal:</strong> 100% del cambio.</li><li><strong>Bien:</strong> 125% de lo que suma o 75% de lo que resta.</li><li><strong>Muy bien:</strong> 150% de lo que suma o 50% de lo que resta.</li></ul><p>Por eso, jugar <strong>muy bien</strong> potencia una victoria y amortigua una derrota; jugar <strong>muy mal</strong> hace lo contrario.</p></section>
+        <section><h3>Cómo se actualizan las medias</h3><p>Después de cada partido, la app compara la diferencia de goles que esperaba (según las medias promedio de cada equipo) con la real, y mueve a todos en proporción a su incertidumbre: los nuevos se mueven rápido y los habituales despacio.</p><p>Las goleadas tienen un tope para que un resultado extremo no descontrole las medias. Cuando no se cargó la diferencia de goles, el resultado cuenta como una victoria o derrota corta.</p></section>
+        <section><h3>Cómo jugó cada uno</h3><p>La valoración individual reparte el crédito <strong>dentro de cada equipo</strong>: quien jugó muy bien se lleva una parte mayor del resultado y quien jugó muy mal, menor. Se compensa dentro del equipo, así que no infla ni deflaciona la escala general.</p></section>
+        <section><h3>Reajustar medias</h3><p>El botón <strong>Reajustar medias</strong> en Plantel te deja ordenar a los jugadores comparándolos de a dos. El orden se suma como evidencia extra, no pisa las medias: quienes tienen más incertidumbre se mueven más.</p></section>
         <section><h3>Química de los equipos</h3><p>La app aprende qué jugadores rinden mejor juntos según los partidos que compartieron en el mismo equipo.</p><p>Una victoria suma química, un empate suma menos y una derrota resta. Cuantos más partidos compartan, más confiable será esa señal.</p><p>Al armar equipos, la química sólo ajusta de forma gradual el equilibrio de medias y posiciones: busca juntar duplas que funcionan y separar las que vienen rindiendo peor.</p></section>
         <section><h3>Pizarra e intercambios</h3><p>La pizarra muestra a cada equipo sobre la cancha según la posición preferida de sus jugadores. Es sólo una representación visual: no cambia el armado, las medias ni el resultado.</p><p>El botón ↔ propone un cambio con un rival de posición o línea comparable y de media cercana. En modo custom, podés elegir libremente un jugador de cada equipo para intercambiarlos; después el cambio de medias se muestra, pero no se rebalancea de forma automática.</p></section>
-        <section><h3>Historial y correcciones</h3><p>Podés editar o borrar un resultado desde Historial. La app recalcula las medias aprendidas recorriendo los partidos guardados, para que el plantel refleje la corrección sin perder el resto del historial.</p></section>
+        <section><h3>Historial y correcciones</h3><p>Podés editar o borrar un resultado desde Historial. La app recalcula toda la historia de medias recorriendo los partidos guardados, para que el plantel refleje la corrección sin perder el resto del historial.</p></section>
         <a className="mayofy-credit" href="https://mayofy.vercel.app" target="_blank" rel="noopener noreferrer"><span>Fulbo Parejo está desarrollado por</span><img src="https://mayofy.vercel.app/_next/image?url=%2Fimages%2Fmayofy-wordmark.png&w=3840&q=70" alt="Mayofy" /></a>
       </div>
       <button type="button" className="save-player" onClick={onClose}>Entendido</button>
@@ -491,6 +563,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false)
   const [draft, setDraft] = useState(blankDraft)
   const [editorOpen, setEditorOpen] = useState(false)
+  const [assessmentOpen, setAssessmentOpen] = useState(false)
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null)
   const [pendingResult, setPendingResult] = useState<RecordedResult | null>(null)
   const [editingHistory, setEditingHistory] = useState<HistoryEntry | null>(null)
@@ -810,10 +883,11 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     swapDirectly(source === 'teamOne' ? player.id : counterpart.id, source === 'teamTwo' ? player.id : counterpart.id)
     setMessage(`🔄 ${player.name} cambió por ${counterpart.name}.`)
   }
+  const rosterMean = active.length ? active.reduce((sum, player) => sum + player.learnedRating, 0) / active.length : 50
   const openPlayerEditor = (player?: Player) => {
     if (!canManageRatings) return
     setEditingPlayer(player ?? null)
-    setDraft(player ? { name: player.name, baseRating: String(player.baseRating), preferredPosition: player.preferredPosition ?? '', secondaryPosition: player.secondaryPosition ?? '', icon: player.icon, color: player.color } : { ...blankDraft, icon: playerIcons[Math.floor(Math.random() * playerIcons.length)]! })
+    setDraft(player ? { ...blankDraft, name: player.name, baseRating: String(player.baseRating), preferredPosition: player.preferredPosition ?? '', secondaryPosition: player.secondaryPosition ?? '', icon: player.icon, color: player.color } : { ...blankDraft, baseRating: String(Math.round(rosterMean)), icon: playerIcons[Math.floor(Math.random() * playerIcons.length)]! })
     setEditorOpen(true)
   }
   const openResultEditor = (result: RecordedResult) => {
@@ -867,8 +941,14 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   }
   const savePlayer = async (event: React.FormEvent) => {
     event.preventDefault(); if (!canManageRatings || !rosterId || !draft.name.trim()) return
-    const rating = parseInitialRating(draft.baseRating)
-    if (rating === null) { setMessage('Ingresá una media inicial entre 0 y 100.'); return }
+    const scale = active.length ? inferRatingScale(active) : 100
+    const ratingOf = (id: string) => active.find((player) => player.id === id)?.learnedRating
+    const prior = editingPlayer ? null : resolvePrior({
+      mode: draft.priorMode, value: parseInitialRating(draft.baseRating), confidence: draft.confidence,
+      above: draft.anchorAbove ? ratingOf(draft.anchorAbove) : undefined, below: draft.anchorBelow ? ratingOf(draft.anchorBelow) : undefined, votes: draft.votes.map(Number),
+    }, rosterMean, scale)
+    const rating = editingPlayer ? parseInitialRating(draft.baseRating) : prior?.mean ?? null
+    if (rating === null) { setMessage(editingPlayer || draft.priorMode === 'number' ? 'Ingresá una media inicial entre 0 y 100.' : 'Completá la comparación o los votos para calcular la media inicial.'); return }
     const generation = rosterGeneration.current
     setSaving(true)
     try {
@@ -881,7 +961,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
           secondaryPosition: secondaryPosition === editingPlayer.secondaryPosition ? undefined : secondaryPosition ?? null,
           baseRating: baseChange,
         })
-        : await createPlayer(rosterId, { ...attributes, secondaryPosition, baseRating: rating, learnedRating: rating, eloSeed: rating })
+        : await createPlayer(rosterId, { ...attributes, secondaryPosition, baseRating: rating, learnedRating: rating, eloSeed: rating, priorSd: prior!.sd, ratingSd: prior!.sd })
       if (generation !== rosterGeneration.current) return
       setPlayers((current) => editingPlayer ? current.map((entry) => entry.id === player.id ? player : entry) : [...current, player])
       discardProposal(); setEditorOpen(false); setEditingPlayer(null); setDraft(blankDraft)
@@ -952,7 +1032,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     finally { if (generation === rosterGeneration.current) setSaving(false) }
   }
   const deleteHistoryEntry = async (entry: HistoryEntry) => {
-    if (!canManageRatings || !rosterId || !window.confirm('¿Borrar este partido? Se recalcularán las medias Elo.')) return
+    if (!canManageRatings || !rosterId || !window.confirm('¿Borrar este partido? Se recalcularán las medias.')) return
     const generation = rosterGeneration.current
     setSaving(true)
     try {
@@ -1044,7 +1124,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
         else setStartupAttempt((attempt) => attempt + 1)
       }}>Reintentar</button></section>}
     {manager && <>
-    {canManageRatings && tab === 'squad' && <Suspense fallback={<TabLoader />}><SquadTab activePlayers={active} players={players} latestOffsets={latestOffsets} onCreatePlayer={() => openPlayerEditor()} onOpenPlayerDetail={openPlayerDetail} onEditPlayer={openPlayerEditor} onArchivePlayer={archive} onExport={() => downloadJson(players)} /></Suspense>}
+    {canManageRatings && tab === 'squad' && <Suspense fallback={<TabLoader />}><SquadTab activePlayers={active} players={players} latestOffsets={latestOffsets} onCreatePlayer={() => openPlayerEditor()} onOpenPlayerDetail={openPlayerDetail} onEditPlayer={openPlayerEditor} onArchivePlayer={archive} onExport={() => downloadJson(players)} onAssessRatings={() => setAssessmentOpen(true)} /></Suspense>}
     {tab === 'match' && (rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> : <section className="match-flow">
       <section className="panel callup">
         <div className="panel-heading">
@@ -1121,7 +1201,12 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       </>}
     </section>)}
     {canManageRatings && tab === 'history' && <Suspense fallback={<TabLoader />}><HistoryTab history={history} saving={saving} hasMore={historyHasMore} loadingMore={historyLoadingMore} onEdit={openHistoryEditor} onDelete={deleteHistoryEntry} onLoadMore={loadMoreHistory} /></Suspense>}
-    {editorOpen && <PlayerEditor draft={draft} editingPlayer={editingPlayer} saving={saving} onClose={() => setEditorOpen(false)} onSubmit={(event) => void savePlayer(event)} onChange={setDraft} />}
+    {assessmentOpen && rosterId && <Suspense fallback={null}><RatingAssessment players={active} onClose={() => setAssessmentOpen(false)} onApply={async (ratings) => {
+      const updated = await applyRatingAssessment(rosterId, ratings)
+      setPlayers((current) => current.map((entry) => updated.find((player) => player.id === entry.id) ?? entry))
+      discardProposal(); setAssessmentOpen(false); setMessage('⚖️ Medias reajustadas con el orden que armaste.')
+    }} /></Suspense>}
+    {editorOpen && <PlayerEditor draft={draft} editingPlayer={editingPlayer} players={active} saving={saving} onClose={() => setEditorOpen(false)} onSubmit={(event) => void savePlayer(event)} onChange={setDraft} />}
     {pendingResult && officialProposal && !selectedGuests.length && <ResultEditor result={pendingResult} goalDifference={goalDifference} saving={saving} participants={[...officialProposal.teamOne.players, ...officialProposal.teamTwo.players]} performanceRatings={performanceRatings} goalDrafts={goalDrafts} onPlayerGoalsChange={setPlayerGoals} onClose={closeResultEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onSave={() => void record(pendingResult)} />}
     {teamSwapOpen && match && <TeamSwapDialog teams={match} manual={customMode || !officialProposal} selection={manualSelection} assignments={assignments}
       onClose={() => { setTeamSwapOpen(false); setManualSelection(null) }} onSelect={swapComparable} />}

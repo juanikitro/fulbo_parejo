@@ -10,9 +10,24 @@ it('shows the same operational rating used to sort the squad', () => {
   ]
   const noop = () => {}
   const html = renderToStaticMarkup(<SquadTab players={players} activePlayers={players} latestOffsets={new Map()}
-    onCreatePlayer={noop} onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} />)
-  expect(html).toContain('6.80')
-  expect(html).toContain('6.00')
+    onCreatePlayer={noop} onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} onAssessRatings={noop} />)
+  expect(html).toContain('8.00')
+  expect(html).toContain('4.00')
   expect(html.indexOf('>Bea<')).toBeLessThan(html.indexOf('>Ana<'))
   expect(html).not.toContain('(4.00)')
+  expect(html).toContain('Reajustar medias')
+})
+
+it('shows uncertainty with a certainty badge and gates the assessment on three players', () => {
+  const make = (id: string, ratingSd?: number): Player => ({ id, name: id, baseRating: 70, learnedRating: 70, eloSeed: 70, ratingSd, icon: '⚽', color: '#000000' })
+  const noop = () => {}
+  const two = [make('a', 1), make('b', 0.9)]
+  const small = renderToStaticMarkup(<SquadTab players={two} activePlayers={two} latestOffsets={new Map()} onCreatePlayer={noop} onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} onAssessRatings={noop} />)
+  expect(small).toMatch(/<button[^>]*disabled=""[^>]*>⚖️ Reajustar medias/)
+  const three = [make('a', 1), make('b', 0.9), make('c', 10)]
+  const html = renderToStaticMarkup(<SquadTab players={three} activePlayers={three} latestOffsets={new Map()} onCreatePlayer={noop} onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} onAssessRatings={noop} />)
+  expect(html).not.toMatch(/disabled=""[^>]*>⚖️ Reajustar medias/)
+  expect(html).toContain('± 1.00')
+  expect(html).toContain('Confiable')
+  expect(html).toContain('Recién llegado')
 })

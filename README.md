@@ -1,6 +1,6 @@
 # Fulbo Matchmaking
 
-Organizador mobile-first de equipos equilibrados con aprendizaje Elo.
+Organizador mobile-first de equipos equilibrados con medias bayesianas que aprenden de cada partido.
 
 ## Desarrollo local
 
