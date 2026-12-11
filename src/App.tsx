@@ -21,7 +21,8 @@ import { acceptRosterInvitation, applyRatingAssessment, createPlayer, createRost
 import { authErrorMessage } from './lib/authCallback'
 import { isTransientError, retry } from './lib/retry'
 import { adminHash } from './admin/metrics'
-import { readPlayerLinkToken, rememberPendingPlayerLink } from './lib/playerLink'
+import { myPlayerCardModel, readPlayerLinkToken, rememberPendingPlayerLink } from './lib/playerLink'
+import { buildPlayerCard } from './domain/playerCard'
 import { browserStorage, clearPendingInvite, loadRosterForRole, readInviteToken, rememberPendingInvite, resolveStartupRoster, type StartupDeps, type StartupRoster } from './lib/rosterStartup'
 import { canInviteRole, canManageRosterAccess, generateWhatsAppInvitation, runOnce, type RosterAccessEntry, type RosterRole } from './lib/rosterAccess'
 import GuestMatchTab from './views/GuestMatchTab'
@@ -42,6 +43,7 @@ const PlayerChemistryPanel = lazy(() => import('./views/PlayerChemistryPanel'))
 const LandingPage = lazy(() => import('./views/LandingPage'))
 const AdminPage = lazy(() => import('./views/AdminPage'))
 const MyPlayerPage = lazy(() => import('./views/MyPlayerPage'))
+const PlayerCard = lazy(() => import('./views/PlayerCard'))
 const PlayerAccountLink = lazy(() => import('./views/PlayerAccountLink'))
 const myCardHash = (hash: string) => hash === '#/mi-ficha'
 
@@ -527,7 +529,8 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
     const openRoster = () => { if (myCardHash(window.location.hash)) window.location.hash = ''; setMyCardRoute(false) }
     return <Suspense fallback={<main className="app-shell"><TabLoader label="Abriendo tu ficha…" /></main>}><MyPlayerPage key={userId} token={cardToken}
       themeControl={<ThemeSelector preference={themePreference} onChange={changeThemePreference} />} onOpenRoster={openRoster}
-      onLogout={() => { void signOut().catch((error) => setMessage(error instanceof Error ? error.message : 'No se pudo cerrar sesión.')) }} /></Suspense>
+      onLogout={() => { void signOut().catch((error) => setMessage(error instanceof Error ? error.message : 'No se pudo cerrar sesión.')) }}
+      renderCard={(card) => <Suspense fallback={<TabLoader label="Armando tu figurita…" />}><PlayerCard heading="Tu figurita" card={myPlayerCardModel(card)} /></Suspense>} /></Suspense>
   }
   if (adminRoute) {
     const exit = () => { window.location.hash = '' }
@@ -1245,6 +1248,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     {editingHistory && <ResultEditor substitutions={<HistorySubstitutions slots={historySubstitutionSlots} players={players.map(({ id, name, archived }) => ({ id, name, active: !archived }))} unassignedPlayerId={editingHistory.unassignedPlayerId ?? null} drafts={historySubstitutionDrafts} saving={saving} onChange={setHistorySubstitution} />} result={historyResult} goalDifference={goalDifference} saving={saving} participants={historyParticipants} performanceRatings={performanceRatings} goalDrafts={goalDrafts} existingGoals={new Map(editingHistory.playerOffsets.map(({ playerId, goals }) => [playerId, goals]))} onPlayerGoalsChange={setPlayerGoals} onClose={closeHistoryEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onResultChange={setHistoryResult} onSave={() => void saveHistoryEdit()} />}
     {canManageRatings && detailPlayer && <Suspense fallback={<TabLoader label="Cargando ficha…" />}><PlayerDetail player={players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer} history={playerMatchHistory} loading={playerHistoryLoading} error={playerHistoryError} saving={saving} onReset={() => void resetLearning(detailPlayer)} onClose={closePlayerDetail}
       chemistryPanel={<Suspense fallback={<TabLoader label="Cargando química…" />}><PlayerChemistryPanel playerId={detailPlayer.id} players={players} pairs={chemistryPairs} /></Suspense>}
+      card={<Suspense fallback={<TabLoader label="Armando la figurita…" />}><PlayerCard card={buildPlayerCard({ player: players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer, rosterName: rosterName ?? 'Plantel', history: playerHistoryLoading || playerHistoryError ? [] : playerMatchHistory, chemistry: chemistryPairs, names: new Map(players.map(({ id, name }) => [id, name])) })} /></Suspense>}
       accountLink={rosterId ? <Suspense fallback={<TabLoader label="Cargando cuenta…" />}><PlayerAccountLink key={detailPlayer.id} rosterId={rosterId} player={players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer} /></Suspense> : undefined} /></Suspense>}
     {ratingInfoOpen && <RatingInfo onClose={() => setRatingInfoOpen(false)} />}
     {accessOpen && <RosterAccessDialog actorRole={rosterRole} entries={accessEntries} loading={accessLoading} loadError={accessLoadError} inviteError={accessActionError} inviting={inviting} actionUserId={actionUserId} onClose={closeAccess} onInvite={(role) => void invite(role)} onChangeRole={(entry, role) => void changeAccess(entry, role)} onRemove={(entry) => void changeAccess(entry, 'remove')} onTransfer={(entry) => void changeAccess(entry, 'transfer')} />}

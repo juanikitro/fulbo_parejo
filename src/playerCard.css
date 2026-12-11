@@ -27,8 +27,11 @@ html[data-theme='dark'] .account-link-state.is-pending { background: #4a3b14; co
 /* ---------- Mi ficha (linked account) ---------- */
 .my-card-shell { display: grid; align-content: start; gap: 14px; }
 .my-card-shell .panel { margin-top: 0; }
-.my-card-roster-link { min-height: var(--fp-tap); padding: 0 12px; border: 1px solid var(--fp-line-2); border-radius: var(--fp-r-sm); background: var(--fp-surface); color: var(--fp-ink); font: 800 12px var(--fp-font); cursor: pointer; }
-.my-card-roster-link:hover { box-shadow: var(--fp-shadow-sm); }
+/* A text button among the square header icons: wider than them, never squeezed. */
+.header-actions > .my-card-roster-link { width: auto; min-width: var(--fp-tap); padding: 0 12px; border-color: var(--fp-line-2); color: var(--fp-ink); font: 800 12px/1 var(--fp-font); white-space: nowrap; cursor: pointer; }
+.header-actions > .my-card-roster-link:hover { box-shadow: var(--fp-shadow-md); }
+/* Mi ficha has three header controls, one of them text: let its column take the label's width. */
+@media (max-width: 560px) { .my-card-shell .header-actions { grid-template-columns: repeat(3, auto); } }
 .my-card-roster-link:focus-visible, .my-card-switch button:focus-visible { outline: 3px solid var(--fp-accent); outline-offset: 2px; }
 .my-card-notice { margin: 0; padding: 11px 14px; border-radius: var(--fp-r-sm); background: var(--fp-select); color: var(--fp-select-ink); font-size: 13px; font-weight: 700; }
 .my-card-error { margin: 0; }
@@ -52,3 +55,35 @@ html[data-theme='dark'] .account-link-state.is-pending { background: #4a3b14; co
 .my-card-match p { margin: 0; color: var(--fp-ink-2); font-size: 12px; line-height: 1.45; }
 .my-card-match p span { display: inline-block; min-width: 50px; color: var(--fp-muted); font: 700 10px 'DM Mono', monospace; text-transform: uppercase; }
 .my-card-match .my-card-goals { color: var(--fp-ink); font-weight: 800; }
+
+/* Figurita: a sticker that keeps its own pitch-green look in every theme, framed in the player's colour. */
+.figurita-section { display: grid; justify-items: center; gap: 10px; }
+.figurita { --card-color: #f2b13f; display: grid; gap: 14px; width: min(100%, 360px); padding: 18px 18px 20px; border: 6px solid var(--card-color); border-radius: 26px; background: repeating-linear-gradient(90deg, #102e22 0 34px, #123a2a 34px 68px); color: #fff5d6; box-shadow: var(--fp-shadow-md); }
+.figurita-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.figurita-brand { font: 15px var(--fp-display); color: #fff5d6; }
+.figurita-brand em { color: #ef4444; font-style: normal; }
+.figurita-roster { overflow: hidden; color: #c9d7bf; font: 700 11px/1.2 var(--fp-font); letter-spacing: .06em; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
+.figurita-identity { display: grid; justify-items: center; gap: 4px; text-align: center; }
+.figurita-icon { display: grid; width: 84px; height: 84px; place-items: center; border: 4px solid #fff5d6; border-radius: 50%; background: var(--card-color); color: #172018; font-size: 42px; }
+.figurita-identity h3 { margin: 6px 0 0; color: #fff5d6; font: 30px/1.1 var(--fp-display); overflow-wrap: anywhere; }
+.figurita-identity p { margin: 0; color: #c9d7bf; font-size: 13px; font-weight: 700; }
+.figurita-band { display: grid; justify-items: center; gap: 4px; padding: 12px; border-radius: 18px; background: var(--card-color); color: #172018; }
+.figurita-band small { font: 800 11px var(--fp-font); letter-spacing: .08em; text-transform: uppercase; }
+.figurita-band strong { font: 30px/1 var(--fp-display); text-transform: uppercase; }
+.figurita-pips { display: flex; gap: 6px; margin-top: 4px; }
+.figurita-pips i { width: 10px; height: 10px; border-radius: 50%; background: #17201838; }
+.figurita-pips i.is-on { background: #172018; }
+.figurita-stats { display: grid; margin: 0; }
+.figurita-stats div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #c9d7bf33; }
+.figurita-stats div:last-child { border-bottom: 0; }
+.figurita-stats dt { color: #c9d7bf; font-size: 13px; font-weight: 700; }
+.figurita-stats dd { margin: 0; color: #fff5d6; font-size: 15px; font-weight: 800; text-align: right; }
+.figurita-evolution { display: grid; gap: 6px; }
+.figurita-evolution small { color: #c9d7bf; font: 800 11px var(--fp-font); letter-spacing: .08em; text-transform: uppercase; }
+.figurita-evolution svg { width: 100%; height: auto; overflow: visible; }
+.figurita-evolution polyline { fill: none; stroke: var(--card-color); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.figurita-evolution circle { fill: #fff5d6; }
+.figurita-evolution p { margin: 0; color: #fff5d6; font-size: 13px; font-weight: 700; }
+.figurita-share { flex: 0 0 auto; width: min(100%, 360px); }
+.figurita-share[aria-disabled='true'] { opacity: .7; cursor: progress; }
+@media (prefers-reduced-motion: reduce) { .account-link-button { transition: none; } }

@@ -1,4 +1,5 @@
-import type { ChemistryMatch } from '../domain/chemistry'
+import { chemistryPairsFromHistory, type ChemistryMatch } from '../domain/chemistry'
+import { buildPlayerCard, type PlayerCardModel } from '../domain/playerCard'
 import type { Position } from '../domain/types'
 import type { PlayerMatchHistoryEntry } from './repository'
 
@@ -122,3 +123,13 @@ export const cardChemistryMatches = (card: MyPlayerCard): ChemistryMatch[] => ca
   teams: [[card.player.id, ...match.teammates.flatMap(({ id, guest }) => !guest && id ? [id] : [])],
     match.opponents.flatMap(({ id, guest }) => !guest && id ? [id] : [])],
 }))
+
+/** The figurita of my own card: chemistry from my matches only, which holds every pair I am in. */
+export function myPlayerCardModel(card: MyPlayerCard): PlayerCardModel {
+  const names = new Map(card.matches.flatMap(({ teammates, opponents }) =>
+    [...teammates, ...opponents].flatMap(({ id, name, guest }) => !guest && id ? [[id, name] as const] : [])))
+  return buildPlayerCard({
+    player: card.player, rosterName: card.rosterName, history: card.matches,
+    chemistry: chemistryPairsFromHistory(cardChemistryMatches(card)), names,
+  })
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildPlayerLinkUrl, buildWhatsAppPlayerLinkUrl, cardChemistryMatches, cardHistory, clearPendingPlayerLink, parseMyPlayerCard, readPlayerLinkToken, rememberPendingPlayerLink, withoutPlayerLink } from './playerLink'
+import { buildPlayerLinkUrl, buildWhatsAppPlayerLinkUrl, cardChemistryMatches, cardHistory, clearPendingPlayerLink, myPlayerCardModel, parseMyPlayerCard, readPlayerLinkToken, rememberPendingPlayerLink, withoutPlayerLink } from './playerLink'
 
 const memory = () => {
   const values = new Map<string, string>()
@@ -50,5 +50,12 @@ describe('player link', () => {
       { outcome: 'team_one', teams: [['me', 'b'], ['c', 'd']] },
       { outcome: 'draw', teams: [['me'], ['b']] },
     ])
+  })
+
+  it('builds my figurita from my own card: band, streak and evolution, no partner under two shared matches', () => {
+    expect(myPlayerCardModel(parseMyPlayerCard(rpcCard))).toMatchObject({
+      name: 'Ana', band: { label: 'Figura', range: '60–69' }, record: { win: 1, draw: 1, loss: 0 },
+      streak: { result: 'draw', count: 1 }, partner: null, evolution: [62.5, 63.1],
+    })
   })
 })

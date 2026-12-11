@@ -60,6 +60,10 @@ The token is stored as a SHA-256 hash, like roster invitations. The link URL is 
 | Best partner | The teammate with the best chemistry score (`chemistryPairsFromHistory`), among pairs that shared at least 2 matches. |
 | Evolution | A sparkline of the rating after each match, without axis values. |
 | Export | A 1080 × 1350 canvas PNG shared through the native share sheet, or downloaded, as the match share does. |
+| Where | The DT sees it at the top of the player detail (`PlayerDetail` `card` slot). The linked player sees it in Mi ficha, built from `get_my_player_card` only: chemistry from their own matches holds every pair they are in. |
+| Code | `src/domain/playerCard.ts` (band, streak, best partner, model), `src/lib/playerCardShare.ts` (text, sparkline, canvas, share), `src/views/PlayerCard.tsx`. |
+
+The card keeps its pitch-green sticker look in both themes, framed in the player's colour, so the screen matches the exported image.
 
 ## Verification
 
@@ -83,3 +87,14 @@ All SQL suites run on a disposable `postgres:17-alpine` with the full migration 
   - RED: without the migration it fails (`create_player_link` does not exist). It also caught a NULL-comparison hole in `unlink_player_account` that let anyone cancel a pending link; fixed before commit.
 - [x] **T2** Backup contract: `test_restore.py` and `test_backup.py` admit `player_accounts` with data and RLS and reject it otherwise (RED: 2 errors before). 37 tests OK with `test_migrate.py`, in `python:3.12-slim`.
 - [ ] `infra/test/migration-runner/ledger-checks.mjs` was not run (it needs the migrations image built locally).
+- [x] **T3** Vitest: band edges, streak, best partner (two shared matches, positive score), card model, share text without the exact rating, sparkline geometry, file name, the card markup (no exact rating), and my own figurita from the RPC card. 274 tests pass; `npm run build` passes.
+- [x] **Browser (demo mode, Orca's browser, 1440×900 and 390×844):** DT player detail with the figurita and the linked/unlinked account section, the share button (downloads `figurita-santi.png` and copies the text where the share sheet is missing), Mi ficha, the squad header link, the 1–100 player form. Keyboard: Tab from the close button reaches Compartir figurita, Reiniciar media and Desvincular cuenta with a visible focus ring; focus stays on the share button while the image is built. No console errors.
+  - Found and fixed in the browser: the Ir a planteles text button was squeezed into a 42px icon square (desktop) and overlapped the icons on phones.
+- [ ] The design-taste-frontend finish gate was not run (the task forbids its headless browser); the visual check was the browser pass above.
+
+## Limitations
+
+- The DT figurita shows the full history and chemistry the DT already sees; the linked player's figurita is computed from their own card, so both show the same band, streak and partner.
+- `get_my_player_card` returns the player's own exact numbers (posterior and per-match rating) so the evolution can be drawn; the UI never prints them, but the player could read them from the RPC response. They are the player's own data.
+- Demo mode: linking, accepting and unlinking answer "No disponible en modo demo"; Santi is pre-linked to the demo account. The demo Historial tab stays empty (only player history and chemistry use the demo matches).
+- `ledger-checks.mjs` was not run (above).

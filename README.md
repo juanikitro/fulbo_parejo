@@ -15,6 +15,7 @@ Sin `VITE_SUPABASE_URL` ni `VITE_SUPABASE_PUBLISHABLE_KEY`, `npm run dev` abre d
 
 - Los datos salen de `src/data/demoPlayers.ts` (12 jugadores, varios con posición secundaria; Santi tiene arquero como secundaria) y los cambios se guardan sólo en el `localStorage` del navegador (`fulbo-parejo:demo-players`). Borrar esa clave restaura el plantel inicial.
 - Guardar resultados, editar el historial, invitar o compartir el plantel y crear otros planteles responden "No disponible en modo demo".
+- La ficha de cada jugador usa 8 partidos de ejemplo (`src/data/demoMatches.ts`) para la evolución, la química y la figurita. Santi está vinculado a la cuenta demo: el ícono de ficha del encabezado (o `#/mi-ficha`) abre **Mi ficha**, lo que vería ese jugador. Generar o desvincular enlaces responde "No disponible en modo demo".
 - La implementación está en `src/lib/demoRepository.ts`; `src/lib/repository.ts` delega en ella cuando Supabase no está configurado. Producción siempre tiene Supabase configurado, así que nunca entra en este modo.
 - No usa ni expone claves de servicio.
 

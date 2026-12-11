@@ -15,13 +15,15 @@ type PlayerDetailProps = {
   onClose: () => void
   onReset?: () => void
   chemistryPanel?: ReactNode
+  /** The shareable figurita of this player. */
+  card?: ReactNode
   /** Cuenta del jugador: link this player to a Google account (managers only). */
   accountLink?: ReactNode
 }
 
 const fmt = (value: number) => value.toFixed(2)
 
-export default function PlayerDetail({ player, history, loading, error, saving, onClose, onReset, chemistryPanel, accountLink }: PlayerDetailProps) {
+export default function PlayerDetail({ player, history, loading, error, saving, onClose, onReset, chemistryPanel, card, accountLink }: PlayerDetailProps) {
   const closeButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const opener = document.activeElement
@@ -52,6 +54,7 @@ export default function PlayerDetail({ player, history, loading, error, saving, 
         <div><strong>{fmt(player.learnedRating)}{player.ratingSd !== undefined && <small className="rating-sd"> ± {fmt(player.ratingSd)}</small>}</strong><small>Media actual{player.ratingSd !== undefined ? ` · ${certaintyLabel(player.ratingSd, RATING_SCALE)}` : ''}</small></div>
         <div><strong>{fmt(player.baseRating)}</strong><small>media inicial</small></div>
       </div>
+      {card}
       {onReset && <div className="player-rating-reset player-rating-reset-inline">
         <p className="muted">Iguala la media actual a la inicial sin borrar los partidos.</p>
         <button type="button" className="cancel-button" disabled={saving} onClick={onReset}>Reiniciar media aprendida</button>
