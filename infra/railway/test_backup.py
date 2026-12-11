@@ -3,6 +3,7 @@
 import base64
 from contextlib import redirect_stdout
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -11,7 +12,7 @@ from unittest.mock import call, Mock, patch
 
 import backup
 import restore
-from test_restore import BASE, MIGRATED, MIGRATED_RLS, toc
+from test_restore import BASE, ELO_SNAPSHOT, MIGRATED, MIGRATED_RLS, toc
 
 
 PRIVATE_HOST = "postgres.railway.internal"
@@ -101,6 +102,12 @@ class BackupTests(unittest.TestCase):
             ("pg_restore", "disable"), ("pg_dumpall", "disable"),
         ])
         self.assertIn("ENCRYPTED_BACKUP_ROUNDTRIP_OK", self.output.getvalue())
+        # Railway renders a JSON log line by its "message" field; without it the
+        # success event shows as a blank line and plain-text log search misses it.
+        roundtrip = [json.loads(line) for line in self.output.getvalue().splitlines()
+                     if "ENCRYPTED_BACKUP_ROUNDTRIP_OK" in line]
+        self.assertEqual([event["message"] for event in roundtrip], ["ENCRYPTED_BACKUP_ROUNDTRIP_OK"])
+        self.assertEqual(roundtrip[0]["event"], "ENCRYPTED_BACKUP_ROUNDTRIP_OK")
         self.s3.put_object.assert_called_once()
         self.s3.delete_object.assert_called_once_with(Bucket="backup-test", Key=OLD_BACKUP)
         self.assertLess(
@@ -175,6 +182,23 @@ class BackupTests(unittest.TestCase):
         self.run_backup()
         self.s3.put_object.assert_called_once()
         self.s3.delete_object.assert_called_once_with(Bucket="backup-test", Key=OLD_BACKUP)
+
+    def test_bayesian_archive_with_elo_snapshot_is_uploaded_and_retained(self):
+        self.timeline_statuses = iter((b"t\n", b"t\n"))
+        self.toc = toc(BASE + MIGRATED + MIGRATED_RLS + ELO_SNAPSHOT)
+        self.run_backup()
+        self.assertIn("ENCRYPTED_BACKUP_ROUNDTRIP_OK", self.output.getvalue())
+        self.s3.put_object.assert_called_once()
+        self.s3.delete_object.assert_called_once_with(Bucket="backup-test", Key=OLD_BACKUP)
+
+    def test_elo_snapshot_without_row_security_is_not_uploaded(self):
+        self.timeline_statuses = iter((b"t\n", b"t\n"))
+        self.toc = toc(BASE + MIGRATED + MIGRATED_RLS
+                       + tuple(entry for entry in ELO_SNAPSHOT if not entry.startswith("ROW SECURITY ")))
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            self.run_backup()
+        self.s3.put_object.assert_not_called()
+        self.s3.delete_object.assert_not_called()
 
     def test_backup_and_restore_reject_same_partial_lineage_before_upload_or_retention(self):
         full = BASE + MIGRATED + MIGRATED_RLS

@@ -2,6 +2,26 @@
 
 **Prioridad:** restaurar la regularidad del backup y eliminar el arranque en frío en la ruta de login y datos. Son problemas distintos. No usar réplicas, aumentar recursos ni cambiar de región como primera respuesta.
 
+## Estado verificado el 11 de diciembre de 2026
+
+Lectura de Railway (proyecto `fulboparejo`, entorno `production`), sin cambios ni acceso a datos.
+
+| Tema | Estado | Evidencia |
+| --- | --- | --- |
+| Backup diario | **La carrera al despertar está corregida, pero el próximo cron fallaría sin esta rama.** | El cron (`0 6 * * *`) del 10/12 en el deployment `498524e9` (commit `520eb89`, sin la espera) falló a las 06:02:58 UTC con `pg_dump failed with exit code 1`. El del 11/12 en `ecfcdb28` (commit `deff601`, que incluye la corrección `5379a68`, PR #87) registró `BACKUP_DATABASE_WAIT` a las 06:02:46, `BACKUP_DATABASE_EXPORT` 0,95 s después, la subida, el evento de ida y vuelta y tres `BACKUP_RETENTION`. La retención sólo corre después de verificar checksum y descifrado. Después de ese cron, el migrador aplicó la migración bayesiana (PR #92): `migrations` desplegó `1a757d3` a las 14:11 y Web verificó la huella a las 14:24. Esa migración agrega `player_elo_backup` y `match_participant_elo_backup`, y el contrato del archivo exigía un conjunto exacto de tablas. El simulacro local con todas las migraciones lo reproduce: `ARCHIVE_CONTENT_CHECK_FAILED`, `Archive application or Auth inventory is incompatible`. El cron del 12/12 fallaría así antes de subir o borrar nada; la copia del 11/12 se conserva. |
+| Gate de migraciones | **Activo.** | El servicio `migrations` existe, sin dominio público, con Dockerfile, pre-deploy `migrate.py apply`, healthcheck `/healthz` (90 s), sleep y watch paths iguales a `railway.migrations.json`. Web usa `sh /opt/fulbo/wait-for-migrations.sh`, healthcheck `/` (300 s) y los watch paths de `railway.web.json`. El deployment Web `e75acf06` (commit `40c4057`) registró `Migration release verified` a las 14:24:00 UTC. |
+| Alertas 5xx, salud de rutas y antigüedad del backup | **No configuradas.** | No hay proyecto de Sentry para Fulbo. Los monitores nativos de Railway sólo cubren CPU, RAM, disco y egress (plan Pro), no códigos HTTP ni logs. Ver el runbook más abajo. |
+| Prueba de restauración | **Sólo local.** | `infra/test/restore-drill/` ejecuta el backup y el restaurador reales contra PostgreSQL desechable con datos sintéticos. No hubo restauración del archivo de producción. |
+
+Hallazgos corregidos en esta revisión:
+
+- **Contrato del archivo.** `archive_contract.py` acepta el par de tablas de snapshot Elo, sólo completo (tabla, datos y RLS) y sólo en la generación con línea de tiempo. Cualquier otra tabla sigue rechazándose: el respaldo falla cerrado antes que subir un archivo que el restaurador no sabe verificar. El intercambio es que cada migración que agregue una tabla a `fulbo_parejo` debe actualizar el contrato. Para que eso no se descubra en el cron, `ledger-checks.mjs` (CI) compara las tablas tras aplicar todas las migraciones con el contrato y falla si difieren. **Cuando se mergee `codex/guest-match-results`, agregar `match_guests` a `APP_TABLES` (o a un grupo opcional con prueba) en el mismo PR**; el chequeo de CI lo exige. Hasta mergear esta rama, el backup de producción sigue fallando cada noche.
+- El evento `ENCRYPTED_BACKUP_ROUNDTRIP_OK` salía en Railway como una línea vacía: Railway muestra el campo `message` de un log JSON y el evento no lo tenía. Buscar el texto no encontraba nada; sólo el filtro `@event:ENCRYPTED_BACKUP_ROUNDTRIP_OK` lo hallaba. Ahora el evento incluye `message` con el mismo valor.
+- El migrador imprimía un traceback `KeyboardInterrupt` cada vez que Railway lo dormía (SIGINT). Parecía un error y dispararía alertas de logs. Ahora termina en silencio con código 0.
+- En checkouts de Windows (`core.autocrlf`), `wait-for-migrations.sh` quedaba con CRLF y una imagen Web construida localmente fallaba con `set: Illegal option -`. `.gitattributes` fija LF para `*.sh`. Railway construye desde GitHub y no estaba afectado.
+
+Al mergear, los watch paths redesplegarán `backup` (por `backup.py` y `archive_contract.py`) y `migrations` (por `migrations-ready.py`). Verificar el cron siguiente con `ENCRYPTED_BACKUP_ROUNDTRIP_OK` y tres `BACKUP_RETENTION`. El pre-deploy del migrador vuelve a correr `apply`; sin migraciones nuevas no ejecuta SQL. Web no se redespliega por estos cambios.
+
 ## Qué se observó el 10 de diciembre de 2026
 
 | Señal | Evidencia y alcance |
@@ -23,7 +43,7 @@ if ($LASTEXITCODE -ne 0) { throw "Falló el build de backup" }
 tar -C infra/railway -cf - archive_contract.py backup.py restore.py test_backup.py test_restore.py | docker run --rm -i --network none --entrypoint sh $image -ec 'mkdir /work; tar -xf - -C /work; cd /work; pg_isready --version; python3 -B -m unittest discover -v'
 ```
 
-En un despliegue autorizado, comprueba el primer cron de las 06:00 UTC y los dos siguientes. Busca `ENCRYPTED_BACKUP_ROUNDTRIP_OK` con marca de tiempo nueva; si no aparece en 26 horas, avisa. No uses únicamente el estado del último deployment. Una verificación de restauración debe ejecutarse por separado, contra un entorno desechable y con permiso para los datos utilizados.
+En un despliegue autorizado, comprueba el primer cron de las 06:00 UTC y los dos siguientes. Busca `ENCRYPTED_BACKUP_ROUNDTRIP_OK` con marca de tiempo nueva; si no aparece en 26 horas, avisa. En ejecuciones anteriores a esta revisión el evento no tiene `message`: usa el filtro `@event:ENCRYPTED_BACKUP_ROUNDTRIP_OK`. No uses únicamente el estado del último deployment. Una verificación de restauración debe ejecutarse por separado, contra un entorno desechable y con permiso para los datos utilizados.
 
 ### Línea de tiempo de medias: respaldo y rollback
 
@@ -37,6 +57,8 @@ Para la generación nueva, prepara previamente un destino vacío compatible, con
 
 El servicio `migrations` aplica las migraciones antes de arrancar y responde sólo en la red privada. Web usa la huella de las migraciones incluida en su imagen: espera hasta 250 segundos una respuesta HTTP 200 con esa huella exacta antes de iniciar Caddy. Mantener esta espera en el arranque de Web, fuera de su fase pre-deploy, evita que ocupe un slot de build mientras espera al migrador. Railway marca Web como listo por `/` recién después de que Caddy arranca. No se despliegan ni reinician PostgreSQL, Auth, REST, API ni Admin por este cambio.
 
+**Estado:** activado en producción (verificado el 11 de diciembre de 2026, ver arriba). Los pasos siguientes quedan como registro y para recrear el entorno.
+
 **Activación escalonada.** Un merge no activa el gate: el comando de arranque predeterminado de la imagen conserva Caddy. No activar el config de Web antes de comprobar el servicio migrador.
 
 1. **Establecer el historial.** Con autorización para la base correspondiente, cotejar las 25 migraciones de la línea base contra el esquema y la evidencia de ejecuciones, registrar la adopción sin ejecutar su SQL y verificar que no queden pendientes para esa primera revisión. Si falta evidencia o hay deriva, detener la activación. No borrar el ledger ni repetir SQL histórico para hacer pasar el gate.
@@ -48,9 +70,36 @@ El servicio `migrations` aplica las migraciones antes de arrancar y responde só
 
 **Costo y recuperación.** Se propone una sola réplica liviana con Serverless para el migrador. El tráfico privado puede despertarlo, pero los arranques en frío consumen parte del timeout, y el nuevo servicio y sus consultas pueden sumar costo; no hay costo observado hasta medir el entorno. La restauración lógica actual no selecciona el esquema `fulbo_release`. Aunque el archivo completo pueda contener el ledger, un destino restaurado por ese flujo no lo tendrá y debe quedar cerrado. Antes de reabrir, recuperar el ledger de la misma generación del esquema y verificar su procedencia y huella, o preparar una conciliación específica con autorización y evidencia de equivalencia. No ejecutar `apply` contra un restore sin ledger esperando que lo repare.
 
-**Verificación local.** La prueba `test_migrations_ready.py` usa un runner de fixture y valida el contrato de HTTP y el arranque de Web. CI construye las dos imágenes sin variables de base de datos ni despliegue. La activación, ruta privada en Railway, créditos consumidos y uso real de la app necesitan observación por separado.
+**Verificación local.** La prueba `test_migrations_ready.py` usa un runner de fixture y valida el contrato de HTTP y el arranque de Web. Necesita `curl` y que `migrations.railway.internal` resuelva al servidor local: ejecutarla como CI, en `python:3.12-slim` con `--add-host migrations.railway.internal:127.0.0.1`. Sin ese alias (o dentro de la imagen del migrador, que no trae `curl`), `test_web_gate_rejects_untrusted_and_unready_targets` falla con `Migration release did not become ready`; es del entorno, no una regresión (ocurre igual en `40c4057`). CI construye las dos imágenes sin variables de base de datos ni despliegue. La activación, ruta privada en Railway, créditos consumidos y uso real de la app necesitan observación por separado.
 
 Referencias: [configuración por servicio](https://docs.railway.com/config-as-code), [pre-deploy](https://docs.railway.com/deployments/pre-deploy-command), [red privada](https://docs.railway.com/networking/private-networking), [healthchecks](https://docs.railway.com/deployments/healthchecks).
+
+## Alertas y prueba de restauración: runbook de activación
+
+Nada de esta sección está aplicado. Cada paso marcado **[aprobación]** cambia una cuenta, un servicio o datos y necesita un OK explícito. Los demás son lecturas o pasos locales.
+
+**Qué ofrece cada plataforma.** Railway alerta de forma nativa con dos mecanismos: *project webhooks*, que envían cada cambio de estado de un deployment (incluidos `Failed` y `Crashed`) y alertas de volumen o de monitores; y *monitors* del Observability Dashboard, que sólo miden CPU, RAM, disco y egress y requieren plan Pro. Ninguno alerta por códigos HTTP ni por contenido de logs. Para 5xx, salud de rutas y antigüedad del backup se propone Sentry (uptime y cron monitors), que ya tiene una organización autorizada pero no un proyecto para Fulbo. Fuentes: [webhooks y monitores de Railway](https://docs.railway.com/guides/alerts-crashes-failed-deploys), [Sentry Crons por HTTP](https://docs.sentry.io/product/monitors-and-alerts/monitors/crons/getting-started/http/).
+
+| Alerta | Mecanismo | Definición propuesta | Qué no cubre |
+| --- | --- | --- | --- |
+| Fallo de deployment o del cron | Webhook del proyecto Railway | Todos los servicios de `production`; avisar en `Deployment.failed` y `Deployment.crashed`. El backup usa reinicio `NEVER`, así que una salida no cero queda como `Crashed`. | Un cron que no arrancó. |
+| Salud de rutas y 5xx | Sentry Uptime | `GET https://fulboparejo.juanikitro.com/` y `GET https://api-fulboparejo.juanikitro.com/auth/v1/health` (abierta sin API key, cruza Caddy → Auth), cada 5 min, alerta tras 2 fallos seguidos; un 5xx, timeout o error TLS cuenta como fallo. | 5xx de rutas no probadas (REST con clave, funciones). |
+| Antigüedad del backup | Sentry Cron monitor `fulbo-backup-daily` | Horario `0 6 * * *` UTC, `checkin_margin` 30, `max_runtime` 15, `failure_issue_threshold` 1, `recovery_threshold` 1. Avisa si falta el check-in `ok`, es decir si no hubo una copia verificada en ~24 h. | Requiere un cambio de código (abajo). |
+| Tasa de 5xx en todas las rutas | Revisión manual semanal | Logs HTTP de `api` y `web` con estado `500..599` en la vista de Railway o `http_error_rate` del MCP. | No es una alerta. Automatizarla exige SDK de Sentry o un log drain: decisión aparte. |
+
+**Costo.** Un uptime monitor cada 5 minutos despierta Web, API y Auth antes de que Railway los duerma, así que en la práctica quedan siempre activos. Es el mismo efecto que el paso 2 de *Orden recomendado* (referencia: unos USD 3,30/mes de RAM para los cuatro servicios, no medido). Si se quiere conservar el sleep, usar un intervalo mayor que el tiempo de inactividad o sólo el webhook. Verificar la cuota de uptime y cron monitors del plan de Sentry antes de crearlos. Los webhooks de Railway no tienen costo propio.
+
+### Pasos
+
+1. **[aprobación] Destino de avisos.** Elegir el canal (Discord, Slack o email) y crear en Railway → proyecto `fulboparejo` → Settings → Webhooks un webhook con esa URL. Probarlo con *Test webhook*. Rollback: borrar el webhook.
+2. **[aprobación] Proyecto de Sentry.** Crear el proyecto `fulbo-parejo` en la organización existente. Sin SDK en la app: sólo para monitores. Rollback: borrar el proyecto.
+3. **[aprobación] Uptime monitors.** Crear los dos monitores de la tabla en ese proyecto, con alerta al canal del paso 1. Verificar que el primer chequeo da 200 en ambos. Rollback: borrarlos; los servicios vuelven a dormir solos.
+4. **[aprobación, cambio de código] Check-in del backup.** Agregar a `backup.py` un POST de check-in `in_progress` al empezar y `ok` sólo después de `ENCRYPTED_BACKUP_ROUNDTRIP_OK` (o `error` en una excepción), a la URL de la variable `BACKUP_CRON_CHECKIN_URL` con el formato `https://<ingest>/api/<project_id>/cron/fulbo-backup-daily/<public_key>/`. Si la variable no existe, no se envía nada. Un fallo del check-in no debe tumbar el backup. La clave pública del DSN no es un secreto fuerte, pero se guarda sólo como variable del servicio `backup`. El primer check-in crea el monitor con el `monitor_config` de la tabla. Rollback: borrar la variable.
+5. **[aprobación, datos reales] Restauración de producción.** Repetir el simulacro local (abajo) contra el último objeto `daily/` del bucket en un entorno Railway desechable o en una base local temporal, con un destino vacío preparado como pide `restore.py`. Requiere acceso al bucket y a la clave de cifrado: decidir quién lo ejecuta y dónde. Borrar el destino al terminar.
+
+### Simulacro local de restauración
+
+`infra/test/restore-drill/` ejecuta sin cambios `backup.py` y `restore.py` contra PostgreSQL desechable de la imagen de producción, con todas las migraciones, datos sintéticos y un almacenamiento S3 simulado en disco. Resultado del 11/12: 17 tablas y 31 filas restauradas con coincidencia exacta, secuencia de la línea de tiempo verificada, conteos y columnas iguales al origen, y rechazo de un segundo restore sobre un destino con datos. Comando: `node infra/test/restore-drill/drill.mjs`. El restaurador necesita un superusuario (`supabase_admin`) porque borra y recrea el esquema `auth`. No corre en CI: construye la imagen de Supabase y tarda varios minutos. Ver el README para los límites.
 
 ## Orden recomendado de cambios
 

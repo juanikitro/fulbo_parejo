@@ -6,6 +6,9 @@ APP_TABLES = frozenset({
     "admin_users", "match_participants", "match_results", "matches", "players",
     "roster_access", "roster_invitations", "roster_preferences", "rosters",
 })
+# Private Elo snapshot kept by the Bayesian ratings migration (20261211100000) for a
+# manual rollback. Only valid on the timeline generation, and only as a complete pair.
+ELO_SNAPSHOT_TABLES = frozenset({"player_elo_backup", "match_participant_elo_backup"})
 PRIVATE_NAMESPACE = (b"SCHEMA - match_proposal_private ", b"ACL - SCHEMA match_proposal_private ")
 MIGRATION_OBJECTS = (
     b"TABLE fulbo_parejo player_rating_events ",
@@ -34,7 +37,7 @@ class ArchivePlan:
 
 
 def archive_plan(toc, *, expect_migrated=False):
-    """Admit only the complete legacy or timeline-plus-privacy generation."""
+    """Admit only the complete legacy or timeline-plus-privacy generation (with or without the Elo snapshot pair)."""
     entries = tuple((match[1], line) for line in toc.splitlines() if (match := TOC_ENTRY.fullmatch(line)))
 
     def find(prefix):
@@ -46,8 +49,10 @@ def archive_plan(toc, *, expect_migrated=False):
     if migrated and any(len(find(marker)) != 1 for marker in MIGRATION_OBJECTS):
         raise RuntimeError("Archive has an incomplete rating/private proposal migration lineage")
 
-    expected_tables = APP_TABLES | ({"player_rating_events"} if migrated else set())
     actual_tables = [body.split()[2] for body, _ in entries if body.startswith(b"TABLE fulbo_parejo ")]
+    elo_snapshot = migrated and any(table.decode() in ELO_SNAPSHOT_TABLES for table in actual_tables)
+    expected_tables = (APP_TABLES | ({"player_rating_events"} if migrated else set())
+                       | (ELO_SNAPSHOT_TABLES if elo_snapshot else set()))
     required_rows = (b"TABLE DATA auth users ",) + tuple(
         f"{kind} fulbo_parejo {table} ".encode()
         for kind in ("TABLE DATA", "ROW SECURITY") for table in expected_tables

@@ -141,6 +141,23 @@ try {
   assert.equal(psql('select md5(string_agg(recorded_at::text, \',\' order by position)) from fulbo_release.migrations where position <= ' + baseline.entries.length + ';'), original)
   migrate(['verify'])
   console.log('PASS: ' + extra.length + ' pending repository migration(s) apply on top of the adopted baseline and verify')
+  // The backup/restore contract admits an exact fulbo_parejo table set. A migration that adds a
+  // table without updating infra/railway/archive_contract.py makes every nightly backup fail closed.
+  const contract = read(join(root, 'infra/railway/archive_contract.py'))
+  const contractSet = (name) => {
+    const block = contract.match(new RegExp('^' + name + ' = frozenset\\(\\{([^}]*)\\}\\)', 'm'))
+    assert.ok(block, name + ' not found in archive_contract.py')
+    return [...block[1].matchAll(/"([a-z_]+)"/g)].map((match) => match[1])
+  }
+  const admitted = [...contractSet('APP_TABLES'), 'player_rating_events', ...contractSet('ELO_SNAPSHOT_TABLES')].sort().join(',')
+  const tablesSql = "select string_agg(c.relname, ',' order by c.relname collate \"C\") from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'fulbo_parejo' and c.relkind = 'r';"
+  assert.equal(psql(tablesSql), admitted, 'fulbo_parejo tables after all migrations differ from the backup archive contract')
+  // Negative control: the comparison itself must flag a table the contract does not list.
+  psql('create table fulbo_parejo.contract_drift_probe (id int);')
+  assert.notEqual(psql(tablesSql), admitted, 'an unlisted fulbo_parejo table was not detected')
+  psql('drop table fulbo_parejo.contract_drift_probe;')
+  assert.equal(psql(tablesSql), admitted)
+  console.log('PASS: every fulbo_parejo table after all migrations is admitted by the backup archive contract')
   const current = migrate(['fingerprint'])
   const readiness = launch(['--name', owner + '-ready', '--network', 'container:' + db,
     '--env', 'DATABASE_URL=' + uri, '--env', 'PORT=8080', image])
