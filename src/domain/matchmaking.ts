@@ -2,7 +2,7 @@ import { isGoalkeeper, operationalRating, positionLine, type MatchProposal, type
 import { assignLineups, medianRating, primaryKeeperRating, standInIndex, standInKeeperRating } from './lineup'
 import { pairChemistry, type PairChemistry } from './chemistry'
 import { noTeamAssignments, validateTeamAssignments, type TeamAssignments } from './teamAssignments'
-import { inferRatingScale } from './elo'
+import { RATING_SCALE } from './elo'
 
 const GOALKEEPER_COMPENSATION = 0.4
 const CHEMISTRY_WEIGHT = 0.08
@@ -149,12 +149,12 @@ const splitEven = <T extends Candidate>(players: T[], chemistry: PairChemistry, 
 
 const asTeam = (name: string, players: Player[]): Team => ({ name, players, operationalRating: total(players) })
 
-// A comparable swap may differ by at most 15% of the roster's rating scale (1.5 on 10 points, 15 on 100).
+// A comparable swap may differ by at most 15% of the rating scale (15 points).
 const SWAP_TOLERANCE_SHARE = 0.15
 
 export function findComparableSwap(player: Player, opponents: Player[], assignments: TeamAssignments = noTeamAssignments) {
   if (assignments.has(player.id)) return undefined
-  const tolerance = inferRatingScale([player, ...opponents]) * SWAP_TOLERANCE_SHARE
+  const tolerance = RATING_SCALE * SWAP_TOLERANCE_SHARE
   const available = assignments.size ? opponents.filter((candidate) => !assignments.has(candidate.id)) : opponents
   const samePosition = available.filter((candidate) => candidate.preferredPosition === player.preferredPosition)
   const distance = (candidate: Player) => Math.abs(operationalRating(candidate) - operationalRating(player))

@@ -16,9 +16,10 @@ from generate_series(1, 4) n;
 
 set local search_path = fulbo_parejo;
 set local request.jwt.claim.sub = '10000000-0000-0000-0000-000000000001';
--- An actual legacy row: the original 10-point calculation with non-neutral performance.
+-- An actual legacy row: the original calculation with non-neutral performance
+-- (since 20261211220000 every match, legacy ones included, is on the 100 scale).
 insert into matches(id, roster_id, team_size, status, rating_scale, created_at)
-values ('40000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 1, 'completed', 10, '2026-08-01');
+values ('40000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 1, 'completed', 100, '2026-08-01');
 insert into match_participants(match_id, player_id, team, ordinal, rating_offset, performance_rating, goals)
 values
   ('40000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001', 1, 0, 0.15, 1, 2),
@@ -85,7 +86,7 @@ begin
     raise exception 'Reset must keep the match and discard prior learning';
   end if;
   later := record_match(roster, jsonb_build_array(a), jsonb_build_array(c), null, 'team_two', null, neutral_ac);
-  if not exists (select from matches where id = later and rating_scale = 10)
+  if not exists (select from matches where id = later and rating_scale = 100)
      or (select goals from match_participants where match_id = later and player_id = c) is distinct from 0
      or (select goals from match_participants where match_id = later and player_id = a) is not null then
     raise exception 'Record must preserve scale and distinguish optional zero from unknown';

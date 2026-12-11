@@ -107,7 +107,7 @@ function makeSummary(data: Awaited<ReturnType<typeof loadDataset>>, body: Row) {
     distributions: {
       playersPerRoster: [0, 1, 2, 3, 4, 5, 6].map((min) => ({ label: min === 6 ? "6 o más" : String(min), count: data.rosters.filter((roster) => { const count = rosterPlayers.get(String(roster.id))?.filter((player) => !player.archived_at).length ?? 0; return min === 6 ? count >= min : count === min }).length })),
       positions: positions.map((position) => ({ position, count: activePlayers.filter((player) => player.preferred_position === position).length })), withoutPosition: activePlayers.filter((player) => !player.preferred_position).length,
-      ratingScale: [10, 100].map((scale) => ({ scale, count: data.matches.filter((match) => number(match.rating_scale) === scale).length })),
+      ratingScale: [100].map((scale) => ({ scale, count: data.matches.filter((match) => number(match.rating_scale) === scale).length })),
       performance,
       results: { withResult: resultMatchIds.size, withoutResult: data.matches.length - resultMatchIds.size, staleConfirmed },
     },

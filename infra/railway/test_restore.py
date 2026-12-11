@@ -38,6 +38,7 @@ GUEST_RESULTS = tuple(f"{kind} fulbo_parejo match_guests postgres" for kind in (
 RATING_STATE = tuple(f"{kind} fulbo_parejo roster_rating_state postgres" for kind in ("TABLE", "TABLE DATA", "ROW SECURITY"))
 # The public match page stores shared match links.
 PUBLIC_MATCHES = tuple(f"{kind} fulbo_parejo public_matches postgres" for kind in ("TABLE", "TABLE DATA", "ROW SECURITY"))
+PLAYER_ACCOUNTS = tuple(f"{kind} fulbo_parejo player_accounts postgres" for kind in ("TABLE", "TABLE DATA", "ROW SECURITY"))
 
 
 def toc(entries):
@@ -104,6 +105,18 @@ class RestoreTests(unittest.TestCase):
                 restore.archive_plan(toc(full + tuple(entry for entry in PUBLIC_MATCHES if entry != missing)))
         with self.assertRaisesRegex(RuntimeError, "inventory"):
             restore.archive_plan(toc(BASE + PUBLIC_MATCHES))
+
+    def test_player_accounts_archive_includes_player_accounts(self):
+        plan = restore.archive_plan(toc(BASE + MIGRATED + MIGRATED_RLS + ELO_SNAPSHOT + GUEST_RESULTS + RATING_STATE + PLAYER_ACCOUNTS))
+        self.assertIn("player_accounts", plan.tables)
+
+    def test_rejects_player_accounts_without_data_rls_or_timeline(self):
+        full = BASE + MIGRATED + MIGRATED_RLS + ELO_SNAPSHOT + GUEST_RESULTS + RATING_STATE
+        for missing in PLAYER_ACCOUNTS[1:]:
+            with self.subTest(missing=missing), self.assertRaisesRegex(RuntimeError, "inventory"):
+                restore.archive_plan(toc(full + tuple(entry for entry in PLAYER_ACCOUNTS if entry != missing)))
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            restore.archive_plan(toc(BASE + PLAYER_ACCOUNTS))
 
     def test_rejects_partial_elo_snapshot_or_snapshot_without_timeline(self):
         full = BASE + MIGRATED + MIGRATED_RLS

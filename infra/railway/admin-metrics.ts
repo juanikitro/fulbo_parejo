@@ -200,7 +200,7 @@ function makeSummary(data: Awaited<ReturnType<typeof loadSummaryDataset>>, range
     distributions: {
       playersPerRoster: rosterDistribution.map((count, min) => ({ label: min === 6 ? "6 o más" : String(min), count })),
       positions: adminPositionGroups.map((position) => ({ position, count: positionCounts[position] })), withoutPosition,
-      ratingScale: [10, 100].map((scale) => ({ scale, count: data.matches.filter((match) => number(match.rating_scale) === scale).length })),
+      ratingScale: [100].map((scale) => ({ scale, count: data.matches.filter((match) => number(match.rating_scale) === scale).length })),
       performance,
       results: { withResult: resultMatchIds.size, withoutResult: data.matches.length - resultMatchIds.size, staleConfirmed },
     },

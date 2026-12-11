@@ -1,6 +1,6 @@
 import { playerColors, playerIcons } from '../data/catalog'
 import { demoPlayers } from '../data/demoPlayers'
-import { inferRatingScale } from '../domain/elo'
+import { RATING_SCALE } from '../domain/elo'
 import { defaultPriorSd } from '../domain/initialRating'
 import type { Player } from '../domain/types'
 import { browserStorage, createDemoRepository, type DemoStorage } from './demoRepository'
@@ -57,7 +57,7 @@ const round2 = (value: number) => Math.round(value * 100) / 100
 /** New players for a quick add: everyone starts at the roster mean with the default uncertainty. */
 export function guestPlayersFromNames(names: readonly string[], roster: readonly Player[]): Omit<Player, 'id' | 'archived'>[] {
   const active = roster.filter((player) => !player.archived)
-  const scale = active.length ? inferRatingScale(active) : 100
+  const scale = RATING_SCALE
   const mean = active.length ? round2(active.reduce((sum, player) => sum + player.learnedRating, 0) / active.length) : scale / 2
   const sd = defaultPriorSd(scale)
   return names.map((name, index) => {
@@ -70,15 +70,8 @@ export function guestPlayersFromNames(names: readonly string[], roster: readonly
 }
 
 /** The demo players on the 0-100 scale new accounts use, with fresh ids. */
-export const sampleGuestPlayers = (): Player[] => demoPlayers.map((player, index) => ({
-  ...player,
-  id: `sample-${index + 1}`,
-  baseRating: player.baseRating * 10,
-  learnedRating: round2(player.learnedRating * 10),
-  eloSeed: player.eloSeed * 10,
-  priorSd: (player.priorSd ?? 1) * 10,
-  ratingSd: round2((player.ratingSd ?? player.priorSd ?? 1) * 10),
-}))
+// The demo players are already on the 1-100 scale.
+export const sampleGuestPlayers = (): Player[] => demoPlayers.map((player, index) => ({ ...player, id: `sample-${index + 1}` }))
 
 let shared: GuestRepository | null = null
 /** The one guest roster of this browser tab. */

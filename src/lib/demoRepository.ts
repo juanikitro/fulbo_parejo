@@ -1,11 +1,14 @@
+import { demoMatches, demoMatchResult } from '../data/demoMatches'
 import { demoPlayers } from '../data/demoPlayers'
 import { assessmentSd, defaultPriorSd } from '../domain/initialRating'
 import { previewAssessment } from '../domain/ratingAssessment'
-import { inferRatingScale } from '../domain/elo'
+import { normalizedEvolution, ratingBandFrom } from '../domain/playerCard'
+import { RATING_SCALE } from '../domain/elo'
 import type { Player, Position } from '../domain/types'
 import type { ChemistryMatch } from '../domain/chemistry'
 import type { HistoryPage, PlayerMatchHistoryEntry } from './repository'
 import type { RosterRole } from './rosterAccess'
+import type { MyPlayerCard, MyPlayerSummary, PlayerAccountStatus } from './playerLink'
 
 // Local-only backend used when Supabase is not configured: one owned roster kept in browser storage.
 export const DEMO_USER_ID = 'demo-user'
@@ -42,14 +45,44 @@ export const browserStorage = (): DemoStorage => {
   return memoryStorage()
 }
 
+// Demo rosters saved before the 1-100 migration are on the legacy 10-point scale
+// (every base and seed at most 10, the server's criterion): convert them once.
+export function upgradeLegacyDemoPlayers(players: Player[]): Player[] {
+  if (!players.length || players.some((player) => Math.max(player.baseRating, player.eloSeed) > 10)) return players
+  const times10 = (value: number | undefined) => value === undefined ? undefined : value * 10
+  return players.map((player) => ({ ...player, baseRating: player.baseRating * 10, learnedRating: player.learnedRating * 10, eloSeed: player.eloSeed * 10,
+    priorSd: player.priorSd === undefined ? undefined : Math.min(player.priorSd * 10, 100), ratingSd: times10(player.ratingSd) }))
+}
+
+// The demo account is linked to Santi, so "Mi ficha" can be tried without a backend.
+export const DEMO_LINKED_PLAYER_ID = '5'
+
+// A plausible path from the seed to the current mean, one point per match played.
+function demoPlayerHistory(player: Player): PlayerMatchHistoryEntry[] {
+  const played = demoMatches.filter((match) => demoMatchResult(match, player.id))
+  let previous = player.eloSeed
+  return played.map((match, index) => {
+    const progress = (index + 1) / played.length
+    const wiggle = index === played.length - 1 ? 0 : Math.sin((index + 1) * 2.3) * 1.2
+    const ratingAfter = Math.round((player.eloSeed + (player.learnedRating - player.eloSeed) * progress + wiggle) * 100) / 100
+    const offset = Math.round((ratingAfter - previous) * 100) / 100
+    previous = ratingAfter
+    const sd = player.ratingSd ?? defaultPriorSd(RATING_SCALE)
+    return { id: match.id, createdAt: match.createdAt, result: demoMatchResult(match, player.id)!, goalDifference: match.goalDifference, offset,
+      performanceRating: 0 as const, goals: match.goals?.[player.id] ?? null, ratingAfter, ratingSdAfter: Math.round((sd + (1 - progress) * 4) * 100) / 100 }
+  }).reverse()
+}
+
 export function createDemoRepository(storage: DemoStorage = browserStorage(), options: LocalRosterOptions = {}) {
   const storageKey = options.storageKey ?? STORAGE_KEY
   const rosterId = options.rosterId ?? DEMO_ROSTER_ID
   const userId = options.userId ?? DEMO_USER_ID
+  // Sample matches and the linked "Mi ficha" account belong to the dev demo roster only.
+  const demoFixtures = storageKey === STORAGE_KEY
   const read = (): Player[] => {
     try {
       const saved = storage.getItem(storageKey)
-      if (saved) return JSON.parse(saved) as Player[]
+      if (saved) return upgradeLegacyDemoPlayers(JSON.parse(saved) as Player[])
     } catch { /* Corrupt demo data falls back to the seed. */ }
     return options.seed === 'empty' ? [] : demoPlayers.map((player) => ({ ...player }))
   }
@@ -103,7 +136,7 @@ export function createDemoRepository(storage: DemoStorage = browserStorage(), op
     },
     applyRatingAssessment: async (_rosterId: string, ratings: ReadonlyMap<string, number>) => {
       const players = read()
-      const scale = inferRatingScale(players)
+      const scale = RATING_SCALE
       const noise = assessmentSd(scale)
       for (const player of players) {
         const target = ratings.get(player.id)
@@ -129,8 +162,40 @@ export function createDemoRepository(storage: DemoStorage = browserStorage(), op
     },
     loadHistory: async (_rosterId: string, _offset?: number, _pageSize?: number): Promise<HistoryPage> => ({ entries: [], hasMore: false }),
     loadLatestPlayerOffsets: async (_rosterId: string) => new Map<string, number>(),
-    loadChemistryHistory: async (_rosterId: string): Promise<ChemistryMatch[]> => [],
-    loadPlayerMatchHistory: async (_rosterId: string, _playerId: string): Promise<PlayerMatchHistoryEntry[]> => [],
+    loadChemistryHistory: async (_rosterId: string): Promise<ChemistryMatch[]> => !demoFixtures ? [] : demoMatches.map(({ outcome, teams }) => ({ outcome, teams })),
+    loadPlayerMatchHistory: async (_rosterId: string, playerId: string): Promise<PlayerMatchHistoryEntry[]> => {
+      const player = read().find(({ id }) => id === playerId)
+      return player && demoFixtures ? demoPlayerHistory(player) : []
+    },
+    listPlayerAccounts: async (_rosterId: string): Promise<PlayerAccountStatus[]> => !demoFixtures ? [] : [
+      { playerId: DEMO_LINKED_PLAYER_ID, status: 'linked', displayName: 'Santi (cuenta demo)', inviteExpiresAt: null },
+    ],
+    listMyPlayers: async (): Promise<MyPlayerSummary[]> => {
+      const player = read().find(({ id }) => id === DEMO_LINKED_PLAYER_ID)
+      return player && demoFixtures ? [{ playerId: player.id, rosterId, rosterName: roster.name, playerName: player.name, icon: player.icon, color: player.color }] : []
+    },
+    loadMyPlayerCard: async (playerId: string): Promise<MyPlayerCard> => {
+      const players = read()
+      const player = demoFixtures && playerId === DEMO_LINKED_PLAYER_ID ? players.find(({ id }) => id === playerId) : undefined
+      if (!player) throw new Error('No tenés acceso a esta ficha.')
+      const byId = new Map(players.map((entry) => [entry.id, entry]))
+      const people = (ids: readonly string[]) => ids.flatMap((id) => { const entry = byId.get(id); return entry ? [{ id, name: entry.name, icon: entry.icon, color: entry.color }] : [] })
+      const history = new Map(demoPlayerHistory(player).map((entry) => [entry.id, entry]))
+      return {
+        player: { id: player.id, name: player.name, icon: player.icon, color: player.color, preferredPosition: player.preferredPosition, secondaryPosition: player.secondaryPosition, levelBandFrom: ratingBandFrom(player.learnedRating), archived: Boolean(player.archived) },
+        rosterName: roster.name,
+        matches: demoMatches.filter((match) => history.has(match.id)).map((match) => {
+          const entry = history.get(match.id)!
+          const mine = match.teams[0].includes(player.id) ? 0 : 1
+          return { id: match.id, createdAt: match.createdAt, result: entry.result, goalDifference: match.goalDifference, goals: entry.goals ?? null,
+            teammates: people(match.teams[mine].filter((id) => id !== player.id)), opponents: people(match.teams[1 - mine]) }
+        }),
+        evolution: normalizedEvolution(demoMatches.flatMap((match) => history.get(match.id)?.ratingAfter ?? [])),
+      }
+    },
+    createPlayerLink: unavailable,
+    acceptPlayerLink: unavailable,
+    unlinkPlayerAccount: unavailable,
     listRosterAccess: async (_rosterId: string) => [{ userId, displayName: 'Demo', role: 'owner' as const }],
     recordMatch: unavailable,
     recordGuestMatch: unavailable,

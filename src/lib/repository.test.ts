@@ -195,3 +195,37 @@ describe('account deletion', () => {
     await expect(deleteMyAccount()).rejects.toThrow('boom')
   })
 })
+
+describe('linked player accounts', () => {
+  it('calls the player link RPCs with their exact parameters and maps their rows', async () => {
+    const { acceptPlayerLink, createPlayerLink, listMyPlayers, listPlayerAccounts, loadMyPlayerCard, unlinkPlayerAccount } = await import('./repository')
+    rpc.mockReset()
+    rpc.mockResolvedValueOnce({ data: [{ token: 't', expires_at: '2026-12-14T00:00:00Z' }], error: null })
+      .mockResolvedValueOnce({ data: 'player-1', error: null })
+      .mockResolvedValueOnce({ data: null, error: null })
+      .mockResolvedValueOnce({ data: [{ player_id: 'player-1', status: 'linked', display_name: 'Ana G', invite_expires_at: null }], error: null })
+      .mockResolvedValueOnce({ data: [{ player_id: 'player-1', roster_id: 'r', roster_name: 'Jueves', player_name: 'Ana', icon: 'A', color: '#f00' }], error: null })
+      .mockResolvedValueOnce({ data: { player: { id: 'player-1', name: 'Ana', icon: 'A', color: '#f00', levelBandFrom: 60, archived: false }, rosterName: 'Jueves', matches: [], evolution: [] }, error: null })
+    expect(await createPlayerLink('player-1')).toEqual({ token: 't', expires_at: '2026-12-14T00:00:00Z' })
+    expect(await acceptPlayerLink('t')).toBe('player-1')
+    await unlinkPlayerAccount('player-1')
+    expect(await listPlayerAccounts('r')).toEqual([{ playerId: 'player-1', status: 'linked', displayName: 'Ana G', inviteExpiresAt: null }])
+    expect(await listMyPlayers()).toEqual([{ playerId: 'player-1', rosterId: 'r', rosterName: 'Jueves', playerName: 'Ana', icon: 'A', color: '#f00' }])
+    expect((await loadMyPlayerCard('player-1')).player.levelBandFrom).toBe(60)
+    expect(rpc.mock.calls).toEqual([
+      ['create_player_link', { p_player_id: 'player-1' }],
+      ['accept_player_link', { p_token: 't' }],
+      ['unlink_player_account', { p_player_id: 'player-1' }],
+      ['list_player_accounts', { p_roster_id: 'r' }],
+      ['list_my_players'],
+      ['get_my_player_card', { p_player_id: 'player-1' }],
+    ])
+  })
+
+  it('surfaces RPC errors instead of an empty card', async () => {
+    const { loadMyPlayerCard } = await import('./repository')
+    rpc.mockReset()
+    rpc.mockResolvedValueOnce({ data: null, error: new Error('No tenés acceso a esta ficha.') })
+    await expect(loadMyPlayerCard('other')).rejects.toThrow('No tenés acceso')
+  })
+})

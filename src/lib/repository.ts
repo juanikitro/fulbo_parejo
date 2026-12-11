@@ -6,6 +6,7 @@ import type { HistoricalSubstitution } from '../domain/historySubstitutions'
 import type { ProposalPlayer } from '../domain/matchProposalContract'
 import type { RosterAccessEntry, RosterRole } from './rosterAccess'
 import { ACCOUNT_DELETION_WORD, toAccountDeletionPreview, type AccountDeletionPreviewEntry, type AccountDeletionPreviewRow } from './accountDeletion'
+import { parseMyPlayerCard, type MyPlayerCard, type MyPlayerSummary, type PlayerAccountStatus } from './playerLink'
 import { createDemoRepository } from './demoRepository'
 import type { ImportJournal, ImportPlayerRow } from './guestImport'
 import { supabase } from './supabase'
@@ -240,6 +241,54 @@ export async function acceptRosterInvitation(token: string) {
   if (response.error) throw response.error
   if (!response.data) throw new Error('No se pudo aceptar la invitación.')
   return response.data as string
+}
+
+// Cuenta vinculada (supabase/migrations/20261211230000_player_accounts.sql). All through RPCs:
+// clients never read player_accounts, and a linked account reads only its own player.
+export async function createPlayerLink(playerId: string) {
+  if (demo) return demo.createPlayerLink(playerId)
+  const response = await client().rpc('create_player_link', { p_player_id: playerId })
+  if (response.error) throw response.error
+  const row = (response.data as Array<{ token: string; expires_at: string }>)[0]
+  if (!row) throw new Error('No se pudo crear el enlace de la ficha.')
+  return row
+}
+
+export async function acceptPlayerLink(token: string): Promise<string> {
+  if (demo) return demo.acceptPlayerLink(token)
+  const response = await client().rpc('accept_player_link', { p_token: token })
+  if (response.error) throw response.error
+  if (!response.data) throw new Error('No se pudo vincular la ficha.')
+  return response.data as string
+}
+
+export async function unlinkPlayerAccount(playerId: string) {
+  if (demo) return demo.unlinkPlayerAccount(playerId)
+  const response = await client().rpc('unlink_player_account', { p_player_id: playerId })
+  if (response.error) throw response.error
+}
+
+export async function listPlayerAccounts(rosterId: string): Promise<PlayerAccountStatus[]> {
+  if (demo) return demo.listPlayerAccounts(rosterId)
+  const response = await client().rpc('list_player_accounts', { p_roster_id: rosterId })
+  if (response.error) throw response.error
+  return (response.data as { player_id: string; status: 'linked' | 'pending'; display_name: string | null; invite_expires_at: string | null }[])
+    .map((row) => ({ playerId: row.player_id, status: row.status, displayName: row.display_name, inviteExpiresAt: row.invite_expires_at }))
+}
+
+export async function listMyPlayers(): Promise<MyPlayerSummary[]> {
+  if (demo) return demo.listMyPlayers()
+  const response = await client().rpc('list_my_players')
+  if (response.error) throw response.error
+  return (response.data as { player_id: string; roster_id: string; roster_name: string; player_name: string; icon: string; color: string }[])
+    .map((row) => ({ playerId: row.player_id, rosterId: row.roster_id, rosterName: row.roster_name, playerName: row.player_name, icon: row.icon, color: row.color }))
+}
+
+export async function loadMyPlayerCard(playerId: string): Promise<MyPlayerCard> {
+  if (demo) return demo.loadMyPlayerCard(playerId)
+  const response = await client().rpc('get_my_player_card', { p_player_id: playerId })
+  if (response.error) throw response.error
+  return parseMyPlayerCard(response.data)
 }
 
 export async function loadPlayers(rosterId: string) {

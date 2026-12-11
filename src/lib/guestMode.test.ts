@@ -65,7 +65,7 @@ describe('quick add', () => {
       expect.objectContaining({ name: 'Beto', baseRating: 50 }),
     ])
     expect(players[0].icon).not.toBe(players[1].icon)
-    const onTenScale = guestPlayersFromNames(['Caro'], [{ id: 'x', name: 'X', baseRating: 6, learnedRating: 8, eloSeed: 6, icon: '⚽', color: '#000000' }])
-    expect(onTenScale[0]).toMatchObject({ baseRating: 8, priorSd: 1 })
+    const atRosterMean = guestPlayersFromNames(['Caro'], [{ id: 'x', name: 'X', baseRating: 60, learnedRating: 80, eloSeed: 60, icon: '⚽', color: '#000000' }])
+    expect(atRosterMean[0]).toMatchObject({ baseRating: 80, priorSd: 10 })
   })
 })
