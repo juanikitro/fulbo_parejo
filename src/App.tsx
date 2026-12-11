@@ -17,7 +17,7 @@ import { isGoalkeeper, operationalRating, type MatchProposal, type Player, type 
 import type { ProposalPlayer } from './domain/matchProposalContract'
 import { playerColors, playerIcons } from './data/catalog'
 import { formatMatchShareText, formatMatchShareTitle, formatSharedPlayerName, formatShareMovement } from './lib/matchShare'
-import { acceptRosterInvitation, applyRatingAssessment, createPlayer, createRoster, createRosterInvitation, findExistingRosterId, getRosterRole, listRosterAccess, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, loadProposalCatalog, manageMatchHistory, recordMatch, renameRoster, resetPlayerLearning, removeRosterAccess, setArchived, transferRosterOwnership, updatePlayer, updateRosterAccessRole, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
+import { acceptRosterInvitation, applyRatingAssessment, createPlayer, createRoster, createRosterInvitation, findExistingRosterId, getRosterRole, listRosterAccess, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, loadProposalCatalog, manageMatchHistory, recordGuestMatch, recordMatch, renameRoster, resetPlayerLearning, removeRosterAccess, setArchived, transferRosterOwnership, updatePlayer, updateRosterAccessRole, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
 import { authErrorMessage } from './lib/authCallback'
 import { isTransientError, retry } from './lib/retry'
 import { adminHash } from './admin/metrics'
@@ -219,11 +219,11 @@ function MatchmakingExplanationControl({ proposal, manuallyAdjusted }: { proposa
   </>
 }
 
-function ResultEditor({ result, goalDifference, saving, participants, performanceRatings, goalDrafts, existingGoals, substitutions, onClose, onGoalDifferenceChange, onPerformanceChange, onPlayerGoalsChange, onSave, onResultChange }: {
+export function ResultEditor({ result, goalDifference, saving, participants, performanceRatings, goalDrafts, existingGoals, substitutions, onClose, onGoalDifferenceChange, onPerformanceChange, onPlayerGoalsChange, onSave, onResultChange }: {
   result: RecordedResult
   goalDifference: string
   saving: boolean
-  participants: Pick<Player, 'id' | 'name' | 'icon' | 'color'>[]
+  participants: (Pick<Player, 'id' | 'name' | 'icon' | 'color'> & { kind?: 'guest' | 'roster' })[]
   performanceRatings: ReadonlyMap<string, PerformanceRating>
   goalDrafts: ReadonlyMap<string, string>
   existingGoals?: ReadonlyMap<string, number | null | undefined>
@@ -242,7 +242,7 @@ function ResultEditor({ result, goalDifference, saving, participants, performanc
       {onResultChange ? <div className="modal-result-actions"><button type="button" className={result === 'teamOne' ? 'selected orange-result' : 'orange-result'} onClick={() => onResultChange('teamOne')}>Ganó Claro</button><button type="button" className={result === 'draw' ? 'selected draw-result' : 'draw-result'} onClick={() => onResultChange('draw')}>Empate</button><button type="button" className={result === 'teamTwo' ? 'selected blue-result' : 'blue-result'} onClick={() => onResultChange('teamTwo')}>Ganó Oscuro</button></div> : <p className="result-choice">{resultLabel}</p>}
       <label className="field-label" htmlFor="goal-difference">🥅 Diferencia de goles <small>opcional</small><input id="goal-difference" type="number" min="0" step="1" placeholder="Ej. 2" value={goalDifference} onChange={(event) => onGoalDifferenceChange(event.target.value)} /></label>
       {substitutions}
-      <fieldset className="performance-field"><legend>⭐ ¿Cómo jugó cada uno?</legend><p>Normal está seleccionado por defecto.</p><div className="performance-list">{participants.map((player) => { const rating = performanceRatings.get(player.id) ?? 0; return <div className="performance-player" key={player.id}><span style={{ backgroundColor: player.color }}>{player.icon}</span><div className="performance-name"><strong>{player.name}</strong><small>{performanceLevels.find((level) => level.value === rating)!.label}</small></div><div className="performance-options" role="group" aria-label={`Cómo jugó ${player.name}`}>{performanceLevels.map(({ value, label }) => <button type="button" aria-label={`${player.name}: ${label}`} aria-pressed={rating === value} className={`performance-option performance-${value + 2}${rating === value ? ' selected' : ''}`} key={value} title={label} onClick={() => onPerformanceChange(player.id, value)}>{performanceSymbols[value]}</button>)}</div><label className="player-goals-field">Goles <small>opcional</small><input type="number" min="0" step="1" max="2147483647" aria-label={`Goles de ${player.name}`} value={goalDrafts.get(player.id) ?? existingGoals?.get(player.id) ?? ''} onChange={(event) => onPlayerGoalsChange(player.id, event.target.value)} /></label></div>})}</div></fieldset>
+      <fieldset className="performance-field"><legend>⭐ ¿Cómo jugó cada uno?</legend><p>Normal está seleccionado por defecto.</p><div className="performance-list">{participants.map((player) => { if (player.kind === 'guest') return <div className="performance-player guest-performance-player" key={player.id}><span style={{ backgroundColor: player.color }}>{player.icon}</span><div className="performance-name"><strong>{player.name}</strong><small>Invitado</small></div><label className="player-goals-field">Goles <small>opcional</small><input type="number" min="0" step="1" max="2147483647" aria-label={`Goles de ${player.name}`} value={goalDrafts.get(player.id) ?? ''} onChange={(event) => onPlayerGoalsChange(player.id, event.target.value)} /></label></div>; const rating = performanceRatings.get(player.id) ?? 0; return <div className="performance-player" key={player.id}><span style={{ backgroundColor: player.color }}>{player.icon}</span><div className="performance-name"><strong>{player.name}</strong><small>{performanceLevels.find((level) => level.value === rating)!.label}</small></div><div className="performance-options" role="group" aria-label={`Cómo jugó ${player.name}`}>{performanceLevels.map(({ value, label }) => <button type="button" aria-label={`${player.name}: ${label}`} aria-pressed={rating === value} className={`performance-option performance-${value + 2}${rating === value ? ' selected' : ''}`} key={value} title={label} onClick={() => onPerformanceChange(player.id, value)}>{performanceSymbols[value]}</button>)}</div><label className="player-goals-field">Goles <small>opcional</small><input type="number" min="0" step="1" max="2147483647" aria-label={`Goles de ${player.name}`} value={goalDrafts.get(player.id) ?? existingGoals?.get(player.id) ?? ''} onChange={(event) => onPlayerGoalsChange(player.id, event.target.value)} /></label></div>})}</div></fieldset>
       <div className="modal-actions"><button type="button" className="cancel-button" onClick={onClose}>Cancelar</button><button className="save-player" disabled={saving} onClick={onSave}>Guardar resultado ✓</button></div>
     </section>
   </div>
@@ -720,6 +720,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const selectedGuests = guests.filter((guest) => selected.has(guest.id))
   const match = guestProposal ?? proposal
   const officialProposal = canManageRatings && canRecordMatchProposal(match) ? match : null
+  // A mixed (roster + guest) proposal is recordable but never "official" for rating displays and explanations.
+  const recordableMatch = canManageRatings ? guestProposal ?? officialProposal : null
   const rosterName = rosters.find(({ id }) => id === rosterId)?.name
   const mean = (team: Team) => team.operationalRating / team.players.length
   const updateAssignment = (playerId: string, team: DraftTeam | undefined) => {
@@ -891,8 +893,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     setEditorOpen(true)
   }
   const openResultEditor = (result: RecordedResult) => {
-    if (!officialProposal || selectedGuests.length) return
-    setPerformanceRatings(new Map([...officialProposal.teamOne.players, ...officialProposal.teamTwo.players].map((player) => [player.id, 0] as const)))
+    if (!recordableMatch) return
+    setPerformanceRatings(new Map([...recordableMatch.teamOne.players, ...recordableMatch.teamTwo.players].filter((player) => !('kind' in player) || player.kind === 'roster').map((player) => [player.id, 0] as const)))
     setGoalDrafts(new Map())
     setPendingResult(result)
   }
@@ -1006,13 +1008,15 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     return true
   }
   const record = async (result: RecordedResult) => {
-    if (!officialProposal || selectedGuests.length || !rosterId) return
+    if (!recordableMatch || !rosterId) return
     const generation = rosterGeneration.current
     setSaving(true)
     try {
       const margin = goalDifference === '' ? undefined : Number(goalDifference)
       if (margin !== undefined && (!Number.isInteger(margin) || margin < 0)) throw new Error('La diferencia de goles debe ser un entero positivo.')
-      await recordMatch(rosterId, officialProposal.teamOne, officialProposal.teamTwo, officialProposal.unassigned?.id, result, margin, performanceRatings, parseGoalDrafts(goalDrafts))
+      if (guestProposal) await recordGuestMatch(rosterId, guestProposal, result, margin, performanceRatings, parseGoalDrafts(goalDrafts))
+      else if (officialProposal) await recordMatch(rosterId, officialProposal.teamOne, officialProposal.teamTwo, officialProposal.unassigned?.id, result, margin, performanceRatings, parseGoalDrafts(goalDrafts))
+      else return
       if (await refreshMatchData(rosterId, generation)) setMessage('Resultado guardado y medias actualizadas.')
     } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo registrar el resultado.') }
     finally { if (generation === rosterGeneration.current) setSaving(false) }
@@ -1189,14 +1193,14 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
           <div className="pitches"><Pitch team={match.teamOne} opponent={match.teamTwo} /><Pitch team={match.teamTwo} opponent={match.teamOne} /></div>
         </section>
         {canManageRatings && <section className="panel result"><p className="eyebrow">3 · RESULTADO</p>
-          {officialProposal && !selectedGuests.length ? <>
+          {recordableMatch ? <>
             <h2>¿Quién ganó?</h2>
             <div className="result-actions">
               <button type="button" className="orange-result" disabled={saving} onClick={() => openResultEditor('teamOne')}>Ganó Claro</button>
               <button type="button" className="draw-result" disabled={saving} onClick={() => openResultEditor('draw')}>Empate</button>
               <button type="button" className="blue-result" disabled={saving} onClick={() => openResultEditor('teamTwo')}>Ganó Oscuro</button>
             </div>
-          </> : <p>Podés compartir este armado, pero no registrar un resultado oficial con invitados, incluso si quedaron sin asignar.</p>}
+          </> : null}
         </section>}
       </>}
     </section>)}
@@ -1207,7 +1211,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       discardProposal(); setAssessmentOpen(false); setMessage('⚖️ Medias reajustadas con el orden que armaste.')
     }} /></Suspense>}
     {editorOpen && <PlayerEditor draft={draft} editingPlayer={editingPlayer} players={active} saving={saving} onClose={() => setEditorOpen(false)} onSubmit={(event) => void savePlayer(event)} onChange={setDraft} />}
-    {pendingResult && officialProposal && !selectedGuests.length && <ResultEditor result={pendingResult} goalDifference={goalDifference} saving={saving} participants={[...officialProposal.teamOne.players, ...officialProposal.teamTwo.players]} performanceRatings={performanceRatings} goalDrafts={goalDrafts} onPlayerGoalsChange={setPlayerGoals} onClose={closeResultEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onSave={() => void record(pendingResult)} />}
+    {pendingResult && recordableMatch && <ResultEditor result={pendingResult} goalDifference={goalDifference} saving={saving} participants={[...recordableMatch.teamOne.players, ...recordableMatch.teamTwo.players]} performanceRatings={performanceRatings} goalDrafts={goalDrafts} onPlayerGoalsChange={setPlayerGoals} onClose={closeResultEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onSave={() => void record(pendingResult)} />}
     {teamSwapOpen && match && <TeamSwapDialog teams={match} manual={customMode || !officialProposal} selection={manualSelection} assignments={assignments}
       onClose={() => { setTeamSwapOpen(false); setManualSelection(null) }} onSelect={swapComparable} />}
     {editingHistory && <ResultEditor substitutions={<HistorySubstitutions slots={historySubstitutionSlots} players={players.map(({ id, name, archived }) => ({ id, name, active: !archived }))} unassignedPlayerId={editingHistory.unassignedPlayerId ?? null} drafts={historySubstitutionDrafts} saving={saving} onChange={setHistorySubstitution} />} result={historyResult} goalDifference={goalDifference} saving={saving} participants={historyParticipants} performanceRatings={performanceRatings} goalDrafts={goalDrafts} existingGoals={new Map(editingHistory.playerOffsets.map(({ playerId, goals }) => [playerId, goals]))} onPlayerGoalsChange={setPlayerGoals} onClose={closeHistoryEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onResultChange={setHistoryResult} onSave={() => void saveHistoryEdit()} />}

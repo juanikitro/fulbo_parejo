@@ -111,6 +111,7 @@ export function createDemoRepository(storage: DemoStorage = browserStorage()) {
     loadPlayerMatchHistory: async (_rosterId: string, _playerId: string): Promise<PlayerMatchHistoryEntry[]> => [],
     listRosterAccess: async (_rosterId: string) => [{ userId: DEMO_USER_ID, displayName: 'Demo', role: 'owner' as const }],
     recordMatch: unavailable,
+    recordGuestMatch: unavailable,
     manageMatchHistory: unavailable,
     createRoster: unavailable,
     renameRoster: unavailable,

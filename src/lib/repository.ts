@@ -1,5 +1,6 @@
 import type { ChemistryMatch } from '../domain/chemistry'
 import type { Player, Position, Team } from '../domain/types'
+import { toGuestMatchPayload, type GuestMatchProposal } from '../domain/matchGuests'
 import type { PerformanceRating, RecordedResult } from '../domain/elo'
 import type { HistoricalSubstitution } from '../domain/historySubstitutions'
 import type { ProposalPlayer } from '../domain/matchProposalContract'
@@ -32,6 +33,8 @@ export type HistoryEntry = {
   goalDifference: number | null
   unassignedPlayerId?: string | null
   playerOffsets: { playerId: string; playerName: string; offset: number; performanceRating: PerformanceRating; goals?: number | null; team?: 1 | 2; ordinal?: number; originalPlayerId?: string }[]
+  /** Temporary guests of the match (never rated); always set by toHistoryEntries. */
+  guests?: { name: string; team: 1 | 2 | null; goals: number | null }[]
 }
 export type PlayerMatchHistoryEntry = {
   id: string
@@ -48,7 +51,7 @@ export type RosterSummary = { id: string; name: string; ownerId: string }
 export type HistoryPage = { entries: HistoryEntry[]; hasMore: boolean }
 type HistoryResult = { outcome: HistoryEntry['outcome']; goal_difference: number | null }
 type HistoryParticipant = { player_id?: string; team?: 1 | 2; ordinal?: number; rating_offset: number | string; performance_rating: PerformanceRating; goals?: number | null; players: { id: string; name: string } | { id: string; name: string }[] | null }
-type HistoryRow = { id: string; created_at: string; unassigned_player_id?: string | null; match_results: HistoryResult | HistoryResult[] | null; match_participants: HistoryParticipant[] | null }
+type HistoryRow = { id: string; created_at: string; unassigned_player_id?: string | null; match_results: HistoryResult | HistoryResult[] | null; match_participants: HistoryParticipant[] | null; match_guests?: { name: string; team: 1 | 2 | null; ordinal: number; goals: number | null }[] | null }
 type ChemistryHistoryRow = { match_results: { outcome: ChemistryMatch['outcome'] } | { outcome: ChemistryMatch['outcome'] }[] | null; match_participants: { player_id: string; team: 1 | 2 }[] | null }
 type PlayerHistoryRow = { match_id: string; team: 1 | 2; rating_offset: number | string; rating_after?: number | string | null; rating_sd_after?: number | string | null; performance_rating: PerformanceRating; goals?: number | null; matches: { created_at: string; match_results: HistoryResult | HistoryResult[] | null } | { created_at: string; match_results: HistoryResult | HistoryResult[] | null }[] | null }
 
@@ -273,8 +276,11 @@ export const toHistoryEntries = (rows: HistoryRow[]): HistoryEntry[] => rows.fla
       ...(participant.team && participant.ordinal !== undefined ? { originalPlayerId: player.id } : {}),
       ...optionalGoals(participant.goals) }]
   })
+  const guests = [...(match.match_guests ?? [])]
+    .sort((one, two) => (one.team ?? 3) - (two.team ?? 3) || one.ordinal - two.ordinal)
+    .map(({ name, team, goals }) => ({ name, team, goals: goals ?? null }))
   return result ? [{ id: match.id, createdAt: match.created_at, outcome: result.outcome, goalDifference: result.goal_difference,
-    ...(match.unassigned_player_id !== undefined ? { unassignedPlayerId: match.unassigned_player_id } : {}), playerOffsets }] : []
+    ...(match.unassigned_player_id !== undefined ? { unassignedPlayerId: match.unassigned_player_id } : {}), playerOffsets, guests }] : []
 })
 
 export const toHistoryPage = (rows: HistoryRow[], pageSize: number): HistoryPage => {
@@ -308,7 +314,7 @@ export const toPlayerMatchHistoryEntries = (rows: PlayerHistoryRow[]): PlayerMat
 
 export async function loadHistory(rosterId: string, offset = 0, pageSize = 20): Promise<HistoryPage> {
   if (demo) return demo.loadHistory(rosterId, offset, pageSize)
-  const response = await client().from('matches').select('id,created_at,unassigned_player_id,match_results(outcome,goal_difference),match_participants(team,ordinal,player_id,rating_offset,performance_rating,goals,players(id,name))').eq('roster_id', rosterId).eq('status', 'completed').order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + pageSize)
+  const response = await client().from('matches').select('id,created_at,unassigned_player_id,match_results(outcome,goal_difference),match_participants(team,ordinal,player_id,rating_offset,performance_rating,goals,players(id,name)),match_guests(name,team,ordinal,goals)').eq('roster_id', rosterId).eq('status', 'completed').order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + pageSize)
   if (response.error) throw response.error
   return toHistoryPage(response.data as unknown as HistoryRow[], pageSize)
 }
@@ -367,6 +373,24 @@ export async function recordMatch(rosterId: string, teamOne: Team, teamTwo: Team
     p_outcome: result === 'teamOne' ? 'team_one' : result === 'teamTwo' ? 'team_two' : 'draw',
     p_goal_difference: goalDifference ?? null,
     p_performance_ratings: participantRatings(performanceRatings, goals),
+  })
+  if (response.error) throw response.error
+  return response.data as string
+}
+
+export async function recordGuestMatch(rosterId: string, proposal: GuestMatchProposal, result: RecordedResult, goalDifference?: number, performanceRatings: ReadonlyMap<string, PerformanceRating> = new Map(), goals?: ReadonlyMap<string, number | null>) {
+  if (demo) return demo.recordGuestMatch()
+  const payload = toGuestMatchPayload(proposal, goals)
+  const rosterRatings = new Map([...performanceRatings].filter(([playerId]) => payload.rosterIds.includes(playerId)))
+  const response = await client().rpc('record_match_with_guests', {
+    p_roster_id: rosterId,
+    p_team_one: payload.teamOne,
+    p_team_two: payload.teamTwo,
+    p_unassigned_player_id: payload.unassignedPlayerId,
+    p_outcome: result === 'teamOne' ? 'team_one' : result === 'teamTwo' ? 'team_two' : 'draw',
+    p_goal_difference: goalDifference ?? null,
+    p_performance_ratings: participantRatings(rosterRatings, goals),
+    p_guests: payload.guests,
   })
   if (response.error) throw response.error
   return response.data as string

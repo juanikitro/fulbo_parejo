@@ -74,3 +74,32 @@ export function canRecordMatchProposal(
 ): proposal is MatchProposal {
   return proposal !== null && !('kind' in proposal)
 }
+
+export type GuestMatchPayload = {
+  teamOne: string[]
+  teamTwo: string[]
+  unassignedPlayerId: string | null
+  /** Roster participants only (guests never get ratings). */
+  rosterIds: string[]
+  guests: { name: string; team: 1 | 2 | null; goals?: number | null }[]
+}
+
+/** Splits a mixed proposal into the roster ids and guest entries the server stores; guest ids never leave the client. */
+export function toGuestMatchPayload(proposal: GuestMatchProposal, goals?: ReadonlyMap<string, number | null>): GuestMatchPayload {
+  const payload: GuestMatchPayload = { teamOne: [], teamTwo: [], unassignedPlayerId: null, rosterIds: [], guests: [] }
+  const place = (player: MatchDisplayPlayer, team: 1 | 2 | null) => {
+    if (player.kind === 'roster') {
+      if (team === 1) payload.teamOne.push(player.id)
+      else if (team === 2) payload.teamTwo.push(player.id)
+      else payload.unassignedPlayerId = player.id
+      payload.rosterIds.push(player.id)
+      return
+    }
+    const guestGoals = team === null ? undefined : goals?.get(player.id)
+    payload.guests.push({ name: player.name, team, ...(guestGoals === undefined ? {} : { goals: guestGoals }) })
+  }
+  for (const player of proposal.teamOne.players) place(player, 1)
+  for (const player of proposal.teamTwo.players) place(player, 2)
+  if (proposal.unassigned) place(proposal.unassigned, null)
+  return payload
+}
