@@ -103,7 +103,7 @@ begin
     raise exception 'Substitution must preserve slots and existing data while moving the unassigned lane';
   end if;
   if (select learned_rating from players where id = ada) <> (select base_rating from players where id = ada)
-     or (select rating_offset from match_participants where match_id = v_match_id and player_id = available) = 0
+     or (select rating_after from match_participants where match_id = v_match_id and player_id = available) is null
      or (select learned_rating from players where id = available) <> 6 + (select rating_offset from match_participants where match_id = v_match_id and player_id = available) then
     raise exception 'Substitution did not replay ratings across the timeline';
   end if;
