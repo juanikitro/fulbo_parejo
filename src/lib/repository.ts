@@ -16,6 +16,8 @@ type PlayerRow = {
   base_rating: number | string
   learned_rating: number | string
   elo_seed: number | string
+  prior_sd?: number | string | null
+  rating_sd?: number | string | null
   preferred_position: Position | null
   secondary_position: Position | null
   icon: string
@@ -39,6 +41,8 @@ export type PlayerMatchHistoryEntry = {
   offset: number
   performanceRating: PerformanceRating
   goals?: number | null
+  ratingAfter: number | null
+  ratingSdAfter: number | null
 }
 export type RosterSummary = { id: string; name: string; ownerId: string }
 export type HistoryPage = { entries: HistoryEntry[]; hasMore: boolean }
@@ -46,14 +50,17 @@ type HistoryResult = { outcome: HistoryEntry['outcome']; goal_difference: number
 type HistoryParticipant = { player_id?: string; team?: 1 | 2; ordinal?: number; rating_offset: number | string; performance_rating: PerformanceRating; goals?: number | null; players: { id: string; name: string } | { id: string; name: string }[] | null }
 type HistoryRow = { id: string; created_at: string; unassigned_player_id?: string | null; match_results: HistoryResult | HistoryResult[] | null; match_participants: HistoryParticipant[] | null }
 type ChemistryHistoryRow = { match_results: { outcome: ChemistryMatch['outcome'] } | { outcome: ChemistryMatch['outcome'] }[] | null; match_participants: { player_id: string; team: 1 | 2 }[] | null }
-type PlayerHistoryRow = { match_id: string; team: 1 | 2; rating_offset: number | string; performance_rating: PerformanceRating; goals?: number | null; matches: { created_at: string; match_results: HistoryResult | HistoryResult[] | null } | { created_at: string; match_results: HistoryResult | HistoryResult[] | null }[] | null }
+type PlayerHistoryRow = { match_id: string; team: 1 | 2; rating_offset: number | string; rating_after?: number | string | null; rating_sd_after?: number | string | null; performance_rating: PerformanceRating; goals?: number | null; matches: { created_at: string; match_results: HistoryResult | HistoryResult[] | null } | { created_at: string; match_results: HistoryResult | HistoryResult[] | null }[] | null }
 
 const client = () => {
   if (!supabase) throw new Error('Falta configurar Supabase.')
   return supabase
 }
 
-const playerColumns = 'id,name,base_rating,learned_rating,elo_seed,preferred_position,secondary_position,icon,color,archived_at'
+const playerColumns = 'id,name,base_rating,learned_rating,elo_seed,prior_sd,rating_sd,preferred_position,secondary_position,icon,color,archived_at'
+
+const optionalNumber = (value: number | string | null | undefined) => value === null || value === undefined ? undefined : Number(value)
+const nullableNumber = (value: number | string | null | undefined) => value === null || value === undefined ? null : Number(value)
 
 const fromRow = (row: PlayerRow): Player => ({
   id: row.id,
@@ -61,6 +68,8 @@ const fromRow = (row: PlayerRow): Player => ({
   baseRating: Number(row.base_rating),
   learnedRating: Number(row.learned_rating),
   eloSeed: Number(row.elo_seed),
+  priorSd: optionalNumber(row.prior_sd),
+  ratingSd: optionalNumber(row.rating_sd),
   preferredPosition: row.preferred_position ?? undefined,
   secondaryPosition: row.secondary_position ?? undefined,
   icon: row.icon,
@@ -199,6 +208,8 @@ export async function createPlayer(rosterId: string, player: Omit<Player, 'id' |
     base_rating: player.baseRating,
     learned_rating: player.learnedRating,
     elo_seed: player.eloSeed,
+    prior_sd: player.priorSd ?? null,
+    rating_sd: player.ratingSd ?? player.priorSd ?? null,
     preferred_position: player.preferredPosition ?? null,
     secondary_position: player.secondaryPosition ?? null,
     icon: player.icon,
@@ -226,6 +237,17 @@ export async function updatePlayer(playerId: string, player: PlayerEdit) {
   }).single()
   if (response.error) throw response.error
   return fromRow(response.data as PlayerRow)
+}
+
+// Applies the group's pairwise judgment as extra evidence; the server recomputes the roster and returns it.
+export async function applyRatingAssessment(rosterId: string, ratings: ReadonlyMap<string, number>): Promise<Player[]> {
+  if (demo) return demo.applyRatingAssessment(rosterId, ratings)
+  const response = await client().rpc('apply_rating_assessment', {
+    p_roster_id: rosterId,
+    p_ratings: [...ratings].map(([player_id, rating]) => ({ player_id, rating })),
+  })
+  if (response.error) throw response.error
+  return (response.data as PlayerRow[]).map(fromRow)
 }
 
 export async function resetPlayerLearning(playerId: string) {
@@ -281,7 +303,7 @@ export const toPlayerMatchHistoryEntries = (rows: PlayerHistoryRow[]): PlayerMat
   const matchResult = match && (Array.isArray(match.match_results) ? match.match_results[0] : match.match_results)
   if (!match || !matchResult) return []
   const result: PlayerMatchHistoryEntry['result'] = matchResult.outcome === 'draw' ? 'draw' : (matchResult.outcome === 'team_one') === (participant.team === 1) ? 'win' : 'loss'
-  return [{ id: participant.match_id, createdAt: match.created_at, result, goalDifference: matchResult.goal_difference, offset: Number(participant.rating_offset), performanceRating: participant.performance_rating ?? 0, ...optionalGoals(participant.goals) }]
+  return [{ id: participant.match_id, createdAt: match.created_at, result, goalDifference: matchResult.goal_difference, offset: Number(participant.rating_offset), performanceRating: participant.performance_rating ?? 0, ratingAfter: nullableNumber(participant.rating_after), ratingSdAfter: nullableNumber(participant.rating_sd_after), ...optionalGoals(participant.goals) }]
 }).sort((one, two) => two.createdAt.localeCompare(one.createdAt) || two.id.localeCompare(one.id))
 
 export async function loadHistory(rosterId: string, offset = 0, pageSize = 20): Promise<HistoryPage> {
@@ -307,7 +329,7 @@ export async function loadChemistryHistory(rosterId: string) {
 
 export async function loadPlayerMatchHistory(rosterId: string, playerId: string) {
   if (demo) return demo.loadPlayerMatchHistory(rosterId, playerId)
-  const response = await client().from('match_participants').select('match_id,team,rating_offset,performance_rating,goals,matches!inner(created_at,roster_id,status,match_results(outcome,goal_difference))').eq('player_id', playerId).eq('matches.roster_id', rosterId).eq('matches.status', 'completed')
+  const response = await client().from('match_participants').select('match_id,team,rating_offset,rating_after,rating_sd_after,performance_rating,goals,matches!inner(created_at,roster_id,status,match_results(outcome,goal_difference))').eq('player_id', playerId).eq('matches.roster_id', rosterId).eq('matches.status', 'completed')
   if (response.error) throw response.error
   return toPlayerMatchHistoryEntries(response.data as unknown as PlayerHistoryRow[])
 }

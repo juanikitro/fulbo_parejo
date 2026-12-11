@@ -131,7 +131,7 @@ function Adoption({ summary }: { summary: AdminSummary }) {
       <section className="panel">
         <p className="eyebrow">PARTIDOS</p><h2>Escala y operación</h2>
         <ul className="admin-compact-list">
-          {distributions.ratingScale.map(({ scale, count }) => <li key={scale}>Elo {scale}<b>{metric(count)}</b></li>)}
+          {distributions.ratingScale.map(({ scale, count }) => <li key={scale}>Escala {scale}<b>{metric(count)}</b></li>)}
           <li>Con resultado<b>{metric(distributions.results.withResult)}</b></li>
           <li>Sin resultado<b>{metric(distributions.results.withoutResult)}</b></li>
           <li>Confirmados hace más de 7 días<b>{metric(distributions.results.staleConfirmed)}</b></li>
@@ -189,7 +189,7 @@ function directoryCopy(row: AdminDirectoryRow): { title: string; lines: string[]
   }
   return {
     title: `${row.roster ?? 'Plantel no disponible'} · ${adminDate(row.createdAt)}`,
-    lines: [`${displayStatus(row.status)} · ${metric(row.teamSize)} por equipo · Escala Elo ${metric(row.ratingScale)}`,
+    lines: [`${displayStatus(row.status)} · ${metric(row.teamSize)} por equipo · Escala ${metric(row.ratingScale)}`,
       row.outcome ? `${outcomeLabels[row.outcome] ?? 'Resultado registrado'}${row.margin === null ? '' : ` · Diferencia: ${row.margin}`}` : 'Sin resultado'],
   }
 }
@@ -200,7 +200,7 @@ function detailCopy(row: AdminDetailRow) {
   if (row.archived) text.push('Archivado')
   if ('outcome' in row) text.push(row.outcome ? outcomeLabels[row.outcome] ?? 'Resultado registrado' : 'Sin resultado')
   // These two historical values are authorized only in the detail of a specific match.
-  if ('ratingOffset' in row) text.push(`Ajuste Elo: ${metric(row.ratingOffset)}`)
+  if ('ratingOffset' in row) text.push(`Ajuste de media: ${metric(row.ratingOffset)}`)
   if ('performance' in row) text.push(`Rendimiento: ${metric(row.performance)}`)
   return text.filter(Boolean).join(' · ') || 'Sin dato'
 }

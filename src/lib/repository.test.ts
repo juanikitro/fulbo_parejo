@@ -113,11 +113,11 @@ describe('toPlayerMatchHistoryEntries', () => {
       match_id: 'old', team: 2, rating_offset: '-0.12', performance_rating: 2,
       matches: { created_at: '2026-07-30T13:00:00.000Z', match_results: { outcome: 'team_one', goal_difference: 1 } },
     }, {
-      match_id: 'new', team: 1, rating_offset: '0.18', performance_rating: 1,
+      match_id: 'new', team: 1, rating_offset: '0.18', rating_after: '61.50', rating_sd_after: '6.25', performance_rating: 1,
       matches: { created_at: '2026-07-31T13:00:00.000Z', match_results: { outcome: 'team_one', goal_difference: 2 } },
     }] as Parameters<typeof toPlayerMatchHistoryEntries>[0])).toEqual([
-      { id: 'new', createdAt: '2026-07-31T13:00:00.000Z', result: 'win', goalDifference: 2, offset: 0.18, performanceRating: 1 },
-      { id: 'old', createdAt: '2026-07-30T13:00:00.000Z', result: 'loss', goalDifference: 1, offset: -0.12, performanceRating: 2 },
+      { id: 'new', createdAt: '2026-07-31T13:00:00.000Z', result: 'win', goalDifference: 2, offset: 0.18, performanceRating: 1, ratingAfter: 61.5, ratingSdAfter: 6.25 },
+      { id: 'old', createdAt: '2026-07-30T13:00:00.000Z', result: 'loss', goalDifference: 1, offset: -0.12, performanceRating: 2, ratingAfter: null, ratingSdAfter: null },
     ])
   })
 })

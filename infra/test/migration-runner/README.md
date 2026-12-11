@@ -16,6 +16,7 @@ The harness applies every pinned file using ordinary `psql` before trying adopti
 | --- | --- |
 | Baseline gate | Missing ledger stops apply and verify. Empty DB, altered RLS and incompatible private grants stop adoption without creating the ledger. Explicit adoption seeds exactly 25 rows; repeated adoption is rejected. |
 | Transaction | A later broken migration, transaction-control statement or psql command causes the entire pending group to roll back, including already executed SQL and ledger inserts. |
+| Pending migrations | Baseline checks run on a copy holding only the 25 pinned files. Repository migrations added after the baseline then apply on top of the adopted ledger, leave the baseline rows untouched, verify, and drive readiness with the image's full fingerprint. |
 | Lock | Only one concurrent invocation runs migrations; a waiter observes the committed ledger and skips the work. |
 | Exact version | Out-of-date images, modified migration contents and modified ledger hashes stop rollout. The exact image verifies with a read-only fixture role. |
 | History | The checksum is derived from ordered `version filename SHA-256\n` entries. SQL content is UTF-8 with CRLF normalized to LF; filename, content and order are otherwise significant. |

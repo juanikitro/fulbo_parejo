@@ -1,4 +1,7 @@
 import { demoPlayers } from '../data/demoPlayers'
+import { assessmentSd, defaultPriorSd } from '../domain/initialRating'
+import { previewAssessment } from '../domain/ratingAssessment'
+import { inferRatingScale } from '../domain/elo'
 import type { Player, Position } from '../domain/types'
 import type { ChemistryMatch } from '../domain/chemistry'
 import type { HistoryPage, PlayerMatchHistoryEntry } from './repository'
@@ -75,6 +78,20 @@ export function createDemoRepository(storage: DemoStorage = browserStorage()) {
       })
       write(players)
       return { ...player }
+    },
+    applyRatingAssessment: async (_rosterId: string, ratings: ReadonlyMap<string, number>) => {
+      const players = read()
+      const scale = inferRatingScale(players)
+      const noise = assessmentSd(scale)
+      for (const player of players) {
+        const target = ratings.get(player.id)
+        if (target === undefined) continue
+        const next = previewAssessment(player.learnedRating, player.ratingSd ?? player.priorSd ?? defaultPriorSd(scale), target, noise)
+        player.learnedRating = next.mean
+        player.ratingSd = next.sd
+      }
+      write(players)
+      return players.map((player) => ({ ...player }))
     },
     resetPlayerLearning: async (playerId: string) => {
       const players = read()

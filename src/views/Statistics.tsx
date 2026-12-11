@@ -3,16 +3,18 @@ import type { HistoryEntry, PlayerMatchHistoryEntry } from '../lib/repository'
 
 const fmt = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(2)}`
 
-function TrendLine({ points }: { points: PlayerTrendPoint[] }) {
+function TrendLine({ points, kind }: { points: PlayerTrendPoint[]; kind: 'rating' | 'offset' }) {
   if (points.length < 2) return <p className="statistics-empty">Sumá un partido más para ver la evolución.</p>
   const width = 260; const height = 76; const padding = 10
-  const { min, max } = points.reduce((bounds, { value }) => ({ min: Math.min(bounds.min, value), max: Math.max(bounds.max, value) }), { min: 0, max: 0 })
+  const seed = kind === 'rating' ? points[0].value : 0
+  const { min, max } = points.reduce((bounds, { value }) => ({ min: Math.min(bounds.min, value), max: Math.max(bounds.max, value) }), { min: seed, max: seed })
   const yFor = (value: number) => max === min ? height / 2 : height - padding - ((value - min) / (max - min)) * (height - padding * 2)
   const coordinates = points.map((point, index) => ({ x: padding + (index * (width - padding * 2)) / (points.length - 1), y: yFor(point.value) }))
   const path = coordinates.map(({ x, y }, index) => `${index === 0 ? 'M' : 'L'} ${x} ${y}`).join(' ')
   const latest = points.at(-1)!.value
-  const label = `Evolución Elo acumulada: ${points.map((point) => `${new Date(point.createdAt).toLocaleDateString('es-AR')}, ${fmt(point.value)}`).join('; ')}.`
-  return <svg className="statistics-line-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}><path className="statistics-baseline" d={`M ${padding} ${yFor(0)} H ${width - padding}`} /><path className={`statistics-line ${latest > 0 ? 'positive' : latest < 0 ? 'negative' : 'neutral'}`} d={path} />{coordinates.map(({ x, y }, index) => <circle className="statistics-line-point" cx={x} cy={y} r="3" key={points[index].id}><title>{new Date(points[index].createdAt).toLocaleDateString('es-AR')}: {fmt(points[index].value)}</title></circle>)}</svg>
+  const shown = (value: number) => kind === 'rating' ? value.toFixed(2) : fmt(value)
+  const label = `${kind === 'rating' ? 'Evolución de la media' : 'Evolución acumulada'}: ${points.map((point) => `${new Date(point.createdAt).toLocaleDateString('es-AR')}, ${shown(point.value)}`).join('; ')}.`
+  return <svg className="statistics-line-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}><path className="statistics-baseline" d={`M ${padding} ${yFor(seed)} H ${width - padding}`} /><path className={`statistics-line ${latest > seed ? 'positive' : latest < seed ? 'negative' : 'neutral'}`} d={path} />{coordinates.map(({ x, y }, index) => <circle className="statistics-line-point" cx={x} cy={y} r="3" key={points[index].id}><title>{new Date(points[index].createdAt).toLocaleDateString('es-AR')}: {shown(points[index].value)}</title></circle>)}</svg>
 }
 
 function goalDifferenceLabel(point: GoalDifferencePoint) {
@@ -37,5 +39,5 @@ export function PlayerStatistics({ history, loading }: { history: PlayerMatchHis
   if (loading) return <section className="player-statistics" aria-label="Estadísticas del jugador"><p className="muted">Cargando resumen…</p></section>
   const stats = playerStatistics(history)
   const trendCopy = stats.recentTrend === null ? 'Historial inicial: todavía no alcanza para marcar una tendencia.' : stats.recentTrend === 'up' ? `En alza: ${fmt(stats.recentTrendOffset)} en sus últimos ${stats.recentTrendMatches} partidos.` : stats.recentTrend === 'down' ? `En baja: ${fmt(stats.recentTrendOffset)} en sus últimos ${stats.recentTrendMatches} partidos.` : `Sin cambios netos en sus últimos ${stats.recentTrendMatches} partidos.`
-  return <section className="player-statistics" aria-labelledby="player-statistics-title"><div className="player-statistics-heading"><h3 id="player-statistics-title">Resumen personal</h3><strong className={stats.netOffset > 0 ? 'positive-offset' : stats.netOffset < 0 ? 'negative-offset' : ''}>{fmt(stats.netOffset)} <small>Elo neto</small></strong></div><div className="player-statistics-results" aria-label={`${stats.results.win} ganados, ${stats.results.draw} empatados y ${stats.results.loss} perdidos.`}><span><b>{stats.results.win}</b> ganados</span><span><b>{stats.results.draw}</b> empatados</span><span><b>{stats.results.loss}</b> perdidos</span></div><div className="player-trend"><div><h4>Evolución Elo</h4><p>{trendCopy}</p></div><TrendLine points={stats.trend} /></div></section>
+  return <section className="player-statistics" aria-labelledby="player-statistics-title"><div className="player-statistics-heading"><h3 id="player-statistics-title">Resumen personal</h3><strong className={stats.netOffset > 0 ? 'positive-offset' : stats.netOffset < 0 ? 'negative-offset' : ''}>{fmt(stats.netOffset)} <small>cambio neto</small></strong></div><div className="player-statistics-results" aria-label={`${stats.results.win} ganados, ${stats.results.draw} empatados y ${stats.results.loss} perdidos.`}><span><b>{stats.results.win}</b> ganados</span><span><b>{stats.results.draw}</b> empatados</span><span><b>{stats.results.loss}</b> perdidos</span></div><div className="player-trend"><div><h4>{stats.trendKind === 'rating' ? 'Evolución de la media' : 'Evolución acumulada'}</h4><p>{trendCopy}</p></div><TrendLine points={stats.trend} kind={stats.trendKind} /></div></section>
 }

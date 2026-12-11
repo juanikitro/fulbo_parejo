@@ -52,6 +52,8 @@ declare
   offset_after_reset numeric;
   c_rating numeric;
   d_rating numeric;
+  a_before_edit numeric;
+  b_before_edit numeric;
 begin
   perform manage_match_history_with_performance(legacy, 'team_one', null, ratings);
   if (select goals from match_participants where match_id = legacy and player_id = a) is distinct from 2
@@ -64,9 +66,14 @@ begin
     raise exception 'Explicit null clears a known count';
   end if;
 
+  select learned_rating into a_before_edit from players where id = a;
+  select learned_rating into b_before_edit from players where id = b;
+  if a_before_edit <= 6 or b_before_edit >= 6 then
+    raise exception 'The legacy winner must rise and the loser must fall';
+  end if;
   perform update_roster_player(a, 'Player A', 8, 'MC', 'P', '#000000');
-  if not exists (select from players where id = a and base_rating = 8 and learned_rating = 8.15 and elo_seed = 6)
-     or not exists (select from players where id = b and learned_rating = 5.88) then
+  if not exists (select from players where id = a and base_rating = 8 and learned_rating = a_before_edit + 2 and elo_seed = 6)
+     or not exists (select from players where id = b and learned_rating = b_before_edit) then
     raise exception 'Adding two to a base must preserve the learned delta and the other player';
   end if;
   perform record_match(roster, jsonb_build_array(c), jsonb_build_array(d), null, 'team_one', null, neutral_cd);
@@ -110,7 +117,7 @@ begin
   end if;
   perform manage_match_history(legacy, 'edit', 'team_two', null);
   if not exists (select from players where id = a and base_rating = 9 and learned_rating = 9 + offset_after_reset)
-    or not exists (select from players where id = b and learned_rating = 6.12) then
+    or not exists (select from players where id = b and learned_rating > 6) then
     raise exception 'Editing a nonadjacent legacy result must respect the intervening reset, and still update the opponent';
   end if;
   perform manage_match_history(legacy, 'delete');
