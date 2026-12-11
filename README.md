@@ -9,7 +9,14 @@ Organizador mobile-first de equipos equilibrados con aprendizaje Elo.
 3. Habilitá explícitamente el esquema `public` en Data API para el proyecto y aplicá la migración de `supabase/migrations/`.
 4. Ejecutá `npm run dev`.
 
-Sin variables de entorno, la interfaz funciona con un Plantel de demostración local. No usa ni expone claves de servicio.
+### Modo demo (sin login)
+
+Sin `VITE_SUPABASE_URL` ni `VITE_SUPABASE_PUBLISHABLE_KEY`, `npm run dev` abre directamente un **Plantel demo** sin pantalla de login. Sirve para probar el armado de equipos, la cancha y la edición de jugadores.
+
+- Los datos salen de `src/data/demoPlayers.ts` (12 jugadores, varios con posición secundaria; Santi tiene arquero como secundaria) y los cambios se guardan sólo en el `localStorage` del navegador (`fulbo-parejo:demo-players`). Borrar esa clave restaura el plantel inicial.
+- Guardar resultados, editar el historial, invitar o compartir el plantel y crear otros planteles responden "No disponible en modo demo".
+- La implementación está en `src/lib/demoRepository.ts`; `src/lib/repository.ts` delega en ella cuando Supabase no está configurado. Producción siempre tiene Supabase configurado, así que nunca entra en este modo.
+- No usa ni expone claves de servicio.
 
 ## Validación
 
