@@ -13,7 +13,18 @@ export const DEMO_ROSTER_ID = 'demo-roster'
 const STORAGE_KEY = 'fulbo-parejo:demo-players'
 const UNAVAILABLE = 'No disponible en modo demo: conectá Supabase para guardar resultados y compartir el plantel.'
 
-export type DemoStorage = Pick<Storage, 'getItem' | 'setItem'>
+export type DemoStorage = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>>
+export type LocalRosterOptions = {
+  /** Browser storage key of the roster; guest mode uses its own key so the dev demo stays untouched. */
+  storageKey?: string
+  /** `sample` seeds the demo players when nothing is saved yet; `empty` starts with no players. */
+  seed?: 'sample' | 'empty'
+  rosterId?: string
+  rosterName?: string
+  userId?: string
+  /** Message for the actions that need the server (results, sharing, more rosters). */
+  unavailableMessage?: string
+}
 type PlayerEdit = Pick<Player, 'name' | 'preferredPosition' | 'icon' | 'color'> & {
   baseRating: number | null
   secondaryPosition?: Position | null
@@ -24,36 +35,47 @@ const memoryStorage = (): DemoStorage => {
   return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => { values.set(key, value) } }
 }
 
-const browserStorage = (): DemoStorage => {
+export const browserStorage = (): DemoStorage => {
   try {
     if (typeof window !== 'undefined' && window.localStorage) return window.localStorage
   } catch { /* Storage can be blocked; the demo then lasts for the page only. */ }
   return memoryStorage()
 }
 
-export function createDemoRepository(storage: DemoStorage = browserStorage()) {
+export function createDemoRepository(storage: DemoStorage = browserStorage(), options: LocalRosterOptions = {}) {
+  const storageKey = options.storageKey ?? STORAGE_KEY
+  const rosterId = options.rosterId ?? DEMO_ROSTER_ID
+  const userId = options.userId ?? DEMO_USER_ID
   const read = (): Player[] => {
     try {
-      const saved = storage.getItem(STORAGE_KEY)
+      const saved = storage.getItem(storageKey)
       if (saved) return JSON.parse(saved) as Player[]
     } catch { /* Corrupt demo data falls back to the seed. */ }
-    return demoPlayers.map((player) => ({ ...player }))
+    return options.seed === 'empty' ? [] : demoPlayers.map((player) => ({ ...player }))
   }
   const write = (players: Player[]) => {
-    try { storage.setItem(STORAGE_KEY, JSON.stringify(players)) } catch { /* Keep working without persistence. */ }
+    try { storage.setItem(storageKey, JSON.stringify(players)) } catch { /* Keep working without persistence. */ }
   }
   const find = (players: Player[], playerId: string) => {
     const player = players.find(({ id }) => id === playerId)
     if (!player) throw new Error('El jugador ya no está en el plantel demo.')
     return player
   }
-  const unavailable = async (..._args: unknown[]): Promise<never> => { throw new Error(UNAVAILABLE) }
-  const roster = { id: DEMO_ROSTER_ID, name: 'Plantel demo', ownerId: DEMO_USER_ID }
+  const unavailableMessage = options.unavailableMessage ?? UNAVAILABLE
+  const unavailable = async (..._args: unknown[]): Promise<never> => { throw new Error(unavailableMessage) }
+  const roster = { id: rosterId, name: options.rosterName ?? 'Plantel demo', ownerId: userId }
 
   return {
-    findExistingRosterId: async (_userId: string) => DEMO_ROSTER_ID,
+    /** Every stored player, archived included, in storage order (used by the guest import). */
+    readAll: () => read(),
+    countPlayers: () => read().length,
+    replacePlayers: async (players: Player[]) => { write(players.map((player) => ({ ...player }))) },
+    clear: () => {
+      try { if (storage.removeItem) storage.removeItem(storageKey); else storage.setItem(storageKey, '[]') } catch { /* Nothing else to clear. */ }
+    },
+    findExistingRosterId: async (_userId: string) => rosterId,
     loadAccessibleRosters: async () => [roster],
-    loadActiveRosterId: async (_userId: string) => DEMO_ROSTER_ID,
+    loadActiveRosterId: async (_userId: string) => rosterId,
     saveActiveRosterId: async (_userId: string, _rosterId: string) => undefined,
     getRosterRole: async (_rosterId: string): Promise<RosterRole> => 'owner',
     loadPlayers: async (_rosterId: string) =>
@@ -109,7 +131,7 @@ export function createDemoRepository(storage: DemoStorage = browserStorage()) {
     loadLatestPlayerOffsets: async (_rosterId: string) => new Map<string, number>(),
     loadChemistryHistory: async (_rosterId: string): Promise<ChemistryMatch[]> => [],
     loadPlayerMatchHistory: async (_rosterId: string, _playerId: string): Promise<PlayerMatchHistoryEntry[]> => [],
-    listRosterAccess: async (_rosterId: string) => [{ userId: DEMO_USER_ID, displayName: 'Demo', role: 'owner' as const }],
+    listRosterAccess: async (_rosterId: string) => [{ userId, displayName: 'Demo', role: 'owner' as const }],
     recordMatch: unavailable,
     recordGuestMatch: unavailable,
     manageMatchHistory: unavailable,

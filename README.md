@@ -18,6 +18,13 @@ Sin `VITE_SUPABASE_URL` ni `VITE_SUPABASE_PUBLISHABLE_KEY`, `npm run dev` abre d
 - La implementación está en `src/lib/demoRepository.ts`; `src/lib/repository.ts` delega en ella cuando Supabase no está configurado. Producción siempre tiene Supabase configurado, así que nunca entra en este modo.
 - No usa ni expone claves de servicio.
 
+### Probar sin cuenta (producción)
+
+Con Supabase configurado, la portada ofrece **Armar mi plantel sin cuenta**: el visitante arma un **Plantel de prueba** local (vacío, con carga rápida de nombres o un plantel de ejemplo), arma equipos y ve la cancha sin login. Google se pide sólo al guardar un resultado, compartir el plantel o crear más planteles; al entrar, el plantel de prueba se migra a la cuenta sin duplicados. Diseño, seguridad, verificación y límites: [docs/plans/2026-12-11-try-without-login-design.md](docs/plans/2026-12-11-try-without-login-design.md).
+
+- Datos en `localStorage`: `fulbo-parejo:guest-roster` (jugadores), `fulbo-parejo:guest-mode` (seguir en modo prueba al recargar) y `fulbo-parejo:guest-import` (diario de la migración en curso). Son distintos de la clave del modo demo.
+- El modo prueba no llama a Supabase: `setGuestRepository()` en `src/lib/repository.ts` desvía todo al repositorio local de `src/lib/guestMode.ts`.
+
 ## Validación
 
 ```powershell

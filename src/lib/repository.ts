@@ -7,10 +7,22 @@ import type { ProposalPlayer } from '../domain/matchProposalContract'
 import type { RosterAccessEntry, RosterRole } from './rosterAccess'
 import { ACCOUNT_DELETION_WORD, toAccountDeletionPreview, type AccountDeletionPreviewEntry, type AccountDeletionPreviewRow } from './accountDeletion'
 import { createDemoRepository } from './demoRepository'
+import type { ImportJournal, ImportPlayerRow } from './guestImport'
 import { supabase } from './supabase'
 
+type LocalRepository = ReturnType<typeof createDemoRepository>
 // Without Supabase settings the app runs on a local demo roster instead of requiring a login.
-const demo = supabase ? null : createDemoRepository()
+const devDemo = supabase ? null : createDemoRepository()
+// Every function below asks this local backend first. With Supabase configured it is only set
+// in guest mode (see lib/guestMode), so a visitor without an account never reaches the server.
+let demo: LocalRepository | null = devDemo
+
+/** Switches guest mode's local roster on (repository) or off (null). The dev demo cannot be replaced. */
+export function setGuestRepository(repository: LocalRepository | null) {
+  if (!devDemo) demo = repository
+}
+
+export const usingGuestRepository = () => demo !== null && demo !== devDemo
 
 type PlayerRow = {
   id: string
@@ -109,6 +121,26 @@ export async function createRoster(userId: string, name: string): Promise<Roster
   const response = await client().from('rosters').insert({ owner_id: userId, name: value }).select(rosterFields).single()
   if (response.error) throw new Error('No se pudo crear el plantel. Revisá tus planteles antes de volver a intentar.')
   return toRosterSummary(response.data as RosterRow)
+}
+
+const IMPORT_FAILED = 'No se pudo guardar tu plantel de prueba en la cuenta. Tus jugadores siguen en este navegador: reintentá en un rato.'
+
+// Guest import (lib/guestImport): plain table inserts the RLS already allows, with client ids and
+// `on conflict (id) do nothing`, then a read-back. Retrying with the same journal is always safe.
+export async function importGuestRoster(userId: string, journal: ImportJournal, rows: ImportPlayerRow[]) {
+  if (demo) throw new Error('El plantel de prueba sólo se guarda con una sesión iniciada.')
+  const db = client()
+  const roster = await db.from('rosters').upsert({ id: journal.rosterId, owner_id: userId, name: validRosterName(journal.rosterName) }, { onConflict: 'id', ignoreDuplicates: true })
+  if (roster.error) throw new Error(IMPORT_FAILED)
+  if (rows.length) {
+    const players = await db.from('players').upsert(rows.map((row) => ({ ...row, roster_id: journal.rosterId })), { onConflict: 'id', ignoreDuplicates: true })
+    if (players.error) throw new Error(IMPORT_FAILED)
+  }
+  const saved = await db.from('rosters').select('id,owner_id').eq('id', journal.rosterId).maybeSingle()
+  if (saved.error || (saved.data as { owner_id?: string } | null)?.owner_id !== userId) throw new Error(IMPORT_FAILED)
+  if (!rows.length) return
+  const kept = await db.from('players').select('id').eq('roster_id', journal.rosterId).in('id', rows.map(({ id }) => id))
+  if (kept.error || (kept.data as unknown[]).length !== rows.length) throw new Error(IMPORT_FAILED)
 }
 
 export async function renameRoster(rosterId: string, userId: string, name: string): Promise<RosterSummary> {
