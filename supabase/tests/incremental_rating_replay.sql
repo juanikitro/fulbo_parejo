@@ -207,6 +207,16 @@ begin
   end if;
   raise notice 'equivalence held on % incremental and % full replays', v_incremental, v_full;
 
+  -- The session time zone is not a replay input: an append stays incremental.
+  perform set_config('TimeZone', 'Asia/Tokyo', true);
+  perform pg_temp.add_match('22000000-0000-0000-0000-000000000001', null);
+  perform fulbo_parejo.replay_roster_ratings('22000000-0000-0000-0000-000000000001');
+  if (select last_mode from fulbo_parejo.roster_rating_state where roster_id = '22000000-0000-0000-0000-000000000001') <> 'incremental' then
+    raise exception 'a time zone change forced a full replay';
+  end if;
+  perform pg_temp.assert_equals_full('22000000-0000-0000-0000-000000000001', 'time zone');
+  perform set_config('TimeZone', 'UTC', true);
+
   -- A snapshot written by different model code is never resumed.
   perform pg_temp.add_match('22000000-0000-0000-0000-000000000001', null);
   update fulbo_parejo.roster_rating_state set model_digest = 'other model' where roster_id = '22000000-0000-0000-0000-000000000001';

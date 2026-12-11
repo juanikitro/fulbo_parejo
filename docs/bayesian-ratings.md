@@ -69,6 +69,7 @@ Adaptive binary insertion, starting from the current order. Each new player is f
 - [x] Incremental replay, `supabase/tests/incremental_rating_replay.sql` (PostgreSQL 17, full chain). On random timelines in a 100-scale and a 10-scale roster (3 seeds × 60 steps: appends, double appends, guests, edits, deletes, back-dated matches, base edits, resets, assessments, new players, prior changes, vote edits, archives), every replay takes the expected path. Every state equals a forced full replay: 218 incremental and 142 full checks. It also covers `record_match`, the model-digest and missing-snapshot fallbacks, grants, and the roster cascade.
   - RED: before the migration, the test fails (`roster_rating_state` missing).
   - Mutation: processing appended matches in reverse order fails the test.
+- [x] Backup contract: `test_restore.py` and `test_backup.py` cover the new table (archived with data and RLS; rejected without data, without RLS, or without the timeline). RED before the contract change: 2 errors. GREEN: 33 tests OK (with `test_migrate`). `ledger-checks.mjs` passes against a locally built migrations image, including "every fulbo_parejo table … is admitted".
 - [x] Concurrency probe: 8 sessions each ran 5 `record_match` calls on the same roster at once. All 40 replays were incremental, and the final ratings and every participant row equalled a forced full replay exactly (difference 0).
 - [x] All earlier SQL suites and `guest_match_results.sql` pass with the new migration on top.
 - [x] Independent verification of the incremental replay (separate agent):
@@ -101,6 +102,9 @@ Adaptive binary insertion, starting from the current order. Each new player is f
 | Safety | The table is a cache. Deleting a row only makes the next replay full. RLS is on and clients have no grants. It is deleted with its roster. |
 | Guests | The loop includes the guest terms of `20261211200000_guest_match_results.sql`; guest rows are part of the digest. |
 | Migration | Seeds a snapshot for every roster with a full replay. Stored ratings do not change. |
+| Digest normalisation | Numbers go through `trim_scale` and `created_at` is hashed as an epoch, so `51.5` and `51.50`, or a different session time zone, do not force needless full replays. |
+| Write window | The full replay reads its digest before the loop. A write that slips in while the loop runs is never recorded as already replayed; at worst the next replay is full. |
+| Backups | `roster_rating_state` is in the strict archive contract (`infra/railway/archive_contract.py`, `RATING_STATE_TABLES`): timeline generation only, with data and RLS. The CI drift check in `ledger-checks.mjs` admits it. |
 
 **Benchmark** (local PostgreSQL 17 in Docker, random rosters; one appended match; times vary ±30 % between runs):
 
@@ -111,6 +115,13 @@ Adaptive binary insertion, starting from the current order. Each new player is f
 | 100 players, 1000 matches | ~4.2 s | ~60 ms |
 
 The full replay costs the same as before this change. The remaining incremental cost is mostly the digest pass, which is linear in the history.
+
+**Why the snapshot is archived, not excluded.**
+
+- *Excluding it* would make backups slightly smaller. But the archive contract and the restore check expect an exact table and data inventory. It would need `--exclude-table-data` plus a restore-side exception, and every roster's first replay after a restore would be full.
+- *Including it* reuses the existing `match_guests` pattern, and a restore stays an exact copy.
+- *Safety:* a restored row is safe even if stale. The model digest and the input digest are checked before resuming, and a missing row only forces a full replay (tested).
+- *Cost:* one roster × n² doubles (20 players ≈ 3 KB).
 
 **Seam with guest results.** `20261211200000_guest_match_results.sql` replaced the old `replay_roster_ratings` body. This migration runs after it and moves that body, guest terms included, into `rating_replay_timeline`. Future model changes edit `rating_replay_timeline` (and `replay_roster_ratings_full` for priors and events); the model digest then invalidates old snapshots automatically.
 

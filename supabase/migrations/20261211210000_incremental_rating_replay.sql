@@ -39,14 +39,15 @@ revoke execute on function fulbo_parejo.rating_model_digest() from public, anon,
 
 -- Order-independent digest of every row the replay reads, split into the
 -- prefix (items ordered at or before p_upto, unordered items, and players)
--- and the total. Each row hashes to 64 bits; the digest is their sum.
+-- and the total. Each row hashes to 64 bits; the digest is their sum. Values are
+-- normalised (trim_scale, epoch) so equal numbers and instants hash equally.
 create function fulbo_parejo.rating_inputs_digest(p_roster_id uuid, p_upto bigint, out prefix numeric, out total numeric)
 language sql stable set search_path = fulbo_parejo as $$
   with timeline_rows(ord, txt) as (
-    select null::bigint, concat_ws('|', 'p', p.id, p.elo_seed, p.prior_sd, p.base_rating)
+    select null::bigint, concat_ws('|', 'p', p.id, trim_scale(p.elo_seed), trim_scale(p.prior_sd), trim_scale(p.base_rating))
     from players p where p.roster_id = p_roster_id
     union all
-    select m.rating_order, concat_ws('|', 'm', m.id, m.rating_order, m.created_at, r.outcome, r.goal_difference)
+    select m.rating_order, concat_ws('|', 'm', m.id, m.rating_order, extract(epoch from m.created_at), r.outcome, r.goal_difference)
     from matches m join match_results r on r.match_id = m.id
     where m.roster_id = p_roster_id and m.status = 'completed'
     union all
@@ -60,7 +61,7 @@ language sql stable set search_path = fulbo_parejo as $$
     join match_guests g on g.match_id = m.id
     where m.roster_id = p_roster_id and m.status = 'completed'
     union all
-    select e.rating_order, concat_ws('|', 'e', e.rating_order, e.player_id, e.base_before, e.base_after, e.assessed_rating)
+    select e.rating_order, concat_ws('|', 'e', e.rating_order, e.player_id, trim_scale(e.base_before), trim_scale(e.base_after), trim_scale(e.assessed_rating))
     from player_rating_events e where e.roster_id = p_roster_id
   ), hashed as (
     select ord, hashtextextended(txt, 0)::numeric as h from timeline_rows
@@ -277,8 +278,8 @@ $$;
 revoke execute on function fulbo_parejo.rating_replay_timeline(uuid, uuid[], double precision[], boolean, bigint, double precision[], double precision[], numeric[])
   from public, anon, authenticated;
 
--- Writes the posterior to players and the snapshot. Without a digest it is
--- taken after the player write, because the full replay rewrites base_rating.
+-- Writes the posterior to players and the snapshot. Both callers pass the input
+-- digest they read before replaying; without one it is taken after the player write.
 create function fulbo_parejo.rating_store_posterior(
   p_roster_id uuid,
   p_ids uuid[],
@@ -333,6 +334,7 @@ declare
   v_prior_var double precision[];
   v_cov double precision[];
   v_last_order bigint;
+  v_digest numeric;
   v_i integer;
 begin
   select array_agg(id order by id) into v_ids from players where roster_id = p_roster_id;
@@ -353,11 +355,15 @@ begin
   from players p where p.roster_id = p_roster_id;
   v_cov := array_fill(0::double precision, array[v_n * v_n]);
   for v_i in 1..v_n loop v_cov[(v_i - 1) * v_n + v_i] := v_prior_var[v_i]; end loop;
+  -- Digest the inputs before reading the timeline, so a write that slips in during
+  -- the loop can never be recorded as already replayed. If the replay then rewrites a
+  -- drifted base_rating, the digest no longer matches and the next replay is full.
+  v_digest := (rating_inputs_digest(p_roster_id, null)).total;
 
   select t.p_mu, t.p_cov, t.p_base, t.p_last_order into v_mu, v_cov, v_base, v_last_order
   from rating_replay_timeline(p_roster_id, v_ids, v_prior_var, false, null, v_mu, v_cov, v_base) t;
 
-  perform rating_store_posterior(p_roster_id, v_ids, v_mu, v_cov, v_base, v_last_order, 'full', null);
+  perform rating_store_posterior(p_roster_id, v_ids, v_mu, v_cov, v_base, v_last_order, 'full', v_digest);
 end;
 $$;
 revoke execute on function fulbo_parejo.replay_roster_ratings_full(uuid) from public, anon, authenticated;
