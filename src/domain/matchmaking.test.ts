@@ -31,12 +31,19 @@ describe('createMatchProposal', () => {
     expect([proposal.teamOne, proposal.teamTwo].map(({ players }) => players.filter(({ preferredPosition }) => preferredPosition === 'PO').length)).toEqual([1, 1])
   })
 
-  it('counts a secondary outfield position at half the weight of a primary position', () => {
+  it('moves a player to the secondary position only when it evens the lines', () => {
     const proposal = createMatchProposal([
       { ...makePlayer('a', 7, 'MC'), secondaryPosition: 'DFC' as const },
       makePlayer('b', 7, 'DFC'),
     ])
-    expect(proposal.positionPenalty).toBeCloseTo(0.36)
+    expect(proposal.positionPenalty).toBeCloseTo(0.05)
+  })
+
+  it('rates a stand-in keeper just below the opposing keeper instead of by field rating', () => {
+    const star = { ...makePlayer('star', 9, 'DFC'), secondaryPosition: 'PO' as const }
+    const proposal = createMatchProposal([makePlayer('keeper', 5, 'PO'), star, makePlayer('strong', 8), makePlayer('weak', 4)])
+    const starSide = [proposal.teamOne, proposal.teamTwo].find(({ players }) => players.includes(star))
+    expect(starSide?.players.map(({ id }) => id).sort()).toEqual(['star', 'strong'])
   })
   it('retains the third goalkeeper and every other selected ID in even teams', () => {
     const players = [makePlayer('g1', 7, 'PO'), makePlayer('g2', 7, 'PO'), makePlayer('g3', 7, 'PO'),

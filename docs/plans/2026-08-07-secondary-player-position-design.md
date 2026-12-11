@@ -55,3 +55,52 @@ y añade una selección amplia de motivos deportivos y de personalidad, incluido
 - Vitest cubre matcher, persistencia del campo, desempates compatibles e íconos.
 - La vista de ambas posiciones en la ficha y el recorrido móvil y escritorio
   se validan en integración. Sin confirmación del esquema de producción.
+
+## Alineación con posición secundaria (2026-12-11)
+
+### Qué cambió
+
+- Cada jugador ocupa **un solo rol** por armado: su posición primaria o, si
+  conviene, la secundaria. Antes la secundaria sumaba 0,5 de cobertura además
+  de la primaria, lo que contaba al jugador en dos líneas y disimulaba
+  desequilibrios como 5 defensores contra 5 delanteros.
+- `src/domain/lineup.ts` (`assignLineups`) elige los roles de ambos equipos.
+  La penalización posicional combina:
+  - diferencia **al cuadrado** por línea entre equipos (0,16 por unidad²), para
+    que un cruce muy desparejo pese mucho más que uno de un jugador;
+  - diferencia por posición exacta (0,08);
+  - forma de cada equipo: distancia al reparto más parejo de sus jugadores de
+    campo entre defensa, medio y ataque (0,06 por jugador fuera de lugar);
+  - costo de 0,05 por cada jugador movido a su secundaria, para que solo se use
+    cuando hace falta.
+- La búsqueda es voraz: cambia de rol a un jugador, o a uno por equipo con el
+  mismo cambio de línea (arreglos simétricos), mientras baje la penalización.
+- **Arquero suplente**: si un equipo no tiene arquero primario, ataja quien
+  tenga `PO` como secundaria (el que menos desarma las líneas; ante empate, el
+  de menor media). Para el balance no cuenta con su media de campo sino con:
+  - la media del arquero primario rival menos 0,5, o
+  - la mediana de la convocatoria (mitad de tabla) si el rival no tiene
+    arquero primario.
+  La media operativa mostrada de cada equipo no cambia; la explicación del
+  armado indica el valor usado.
+- La cancha y la imagen compartida ubican a cada jugador en su rol asignado.
+  Un jugador en su secundaria aparece con borde punteado y la posición entre
+  paréntesis. La explicación lista "Líneas en cancha" y las secundarias usadas.
+
+### Verificación
+
+- Vitest: 170 pruebas en verde, incluidas las nuevas de `lineup.test.ts`,
+  `matchmaking.test.ts` y `matchmakingExplanation.test.ts`. `tsc -b` sin errores.
+- Rendimiento (convocatoria realista con 2 arqueros y mitad con secundaria,
+  con evidencia de optimización): 11 jugadores 30 ms, 15 jugadores 76 ms,
+  23 jugadores 428 ms (antes 10/22/206 ms). Peor caso sintético (todos con
+  secundaria, sin arqueros primarios, 23 jugadores): ~1,2 s. Una caché por
+  composición de equipos evita recalcular alineaciones durante la búsqueda.
+
+### Limitaciones
+
+- La búsqueda de roles es voraz; no garantiza el óptimo global.
+- La vista compartida pública (`projectDraftShare`) no incluye la secundaria,
+  así que allí la cancha muestra la posición primaria.
+- El recorrido en navegador no se verificó: la app local requiere login con
+  Google y no hay credenciales de prueba.

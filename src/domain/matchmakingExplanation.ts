@@ -1,6 +1,7 @@
 import { CHEMISTRY_CONFIDENCE_MATCHES } from './chemistry'
 import { matchArrangementKey } from './matchmaking'
-import { isGoalkeeper, positionLine, type MatchProposal, type Team } from './types'
+import { assignLineups, medianRating, primaryKeeperRating, STAND_IN_KEEPER_DISCOUNT, standInIndex, standInKeeperRating } from './lineup'
+import { isGoalkeeper, operationalRating, positionLine, type MatchProposal, type Player, type Team } from './types'
 
 const outfieldLines = [
   ['defence', 'defensa'],
@@ -11,6 +12,32 @@ const outfieldLines = [
 const goalkeeperCoverage = ({ players }: Team) => players.some(({ preferredPosition }) => isGoalkeeper(preferredPosition))
   ? 'arquero principal' : players.some(({ secondaryPosition }) => isGoalkeeper(secondaryPosition))
     ? 'arquero como posición secundaria' : 'sin cobertura de arquero'
+
+// Describes the lineup the matcher would field for these exact teams, including after manual changes.
+function lineupCriteria(one: Player[], two: Player[]) {
+  const teams = [one, two].map((team) => team.map((player) => ({ ...player, rating: operationalRating(player) })))
+  const { lineups } = assignLineups(teams[0], teams[1])
+  const criteria: string[] = []
+  teams.forEach((team, side) => {
+    const standIn = team[standInIndex(lineups[side])]
+    if (!standIn) return
+    const rivalKeeper = primaryKeeperRating(teams[1 - side], lineups[1 - side])
+    const rating = standInKeeperRating(rivalKeeper, medianRating(teams.flat().map(({ rating }) => rating)))
+    const reference = rivalKeeper === undefined ? 'mitad de tabla de la convocatoria' : `${STAND_IN_KEEPER_DISCOUNT.toFixed(2)} por debajo del arquero rival`
+    criteria.push(`${standIn.name} ataja con su posición secundaria; para el balance cuenta como ${rating.toFixed(2)}, ${reference}.`)
+  })
+  const lines = outfieldLines.flatMap(([line, label]) => {
+    const count = (side: 0 | 1) => lineups[side].filter((role) => role && positionLine[role.position] === line).length
+    return count(0) + count(1) ? [`${label} ${count(0)}–${count(1)}`] : []
+  })
+  if (lines.length) criteria.push(`Líneas en cancha: ${lines.join(' · ')}.`)
+  const moved = teams.flatMap((team, side) => team.flatMap((player, index) => {
+    const role = lineups[side][index]
+    return role?.source === 'secondary' && !isGoalkeeper(role.position) ? [`${player.name} como ${role.position}`] : []
+  }))
+  if (moved.length) criteria.push(`Posiciones secundarias usadas: ${moved.join(', ')}.`)
+  return criteria
+}
 
 export function describeMatchProposal(proposal: MatchProposal, { manuallyAdjusted = false } = {}) {
   const { teamOne, teamTwo, unassigned, optimizationEvidence } = proposal
@@ -23,13 +50,7 @@ export function describeMatchProposal(proposal: MatchProposal, { manuallyAdjuste
     summary.push('ajuste manual')
     criteria.unshift('Los equipos se ajustaron manualmente; los criterios del armado automático no explican los cambios.')
   }
-  const lines = outfieldLines.flatMap(([line, label]) => {
-    const count = (team: Team) => team.players.filter(({ preferredPosition }) => preferredPosition && positionLine[preferredPosition] === line).length
-    const one = count(teamOne)
-    const two = count(teamTwo)
-    return one + two ? [`${label} ${one}–${two}`] : []
-  })
-  if (lines.length) criteria.push(`Líneas principales: ${lines.join(' · ')}.`)
+  criteria.push(...lineupCriteria(teamOne.players, teamTwo.players))
   if (evidence?.positionChangedArrangement) criteria.push('El ajuste por posiciones cambió esta propuesta. La cobertura secundaria tiene menor peso.')
   if (evidence?.chemistryChangedArrangement) {
     summary.push('química decisiva')

@@ -342,6 +342,7 @@ html[data-theme='dark'] .team-card .team-player { border-top-color: #ffffff12; }
 .pitch-player:nth-child(5) { animation-delay: .15s; } .pitch-player:nth-child(6) { animation-delay: .2s; }
 .pitch-player:nth-child(7) { animation-delay: .25s; } .pitch-player:nth-child(n+8) { animation-delay: .3s; }
 .pitch-player span { width: 31px; height: 31px; border: 2px solid #fbf9ec; box-shadow: 0 4px 10px -2px #06200f99; }
+.pitch-player.secondary-role span { border-style: dashed; }
 .pitch-player small { max-width: 70px; padding: 1px 6px; border-radius: 999px; background: #08281999; text-shadow: none; font-size: 10px; }
 .pitch-panel .panel-heading > button {
   background: var(--fp-surface-2); color: var(--fp-ink-2); border: 1px solid var(--fp-line); box-shadow: var(--fp-shadow-sm);
