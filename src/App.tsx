@@ -9,6 +9,9 @@ import { assignLineups } from './domain/lineup'
 import { planGuestMatch as defaultGuestMatchPlanner, projectDraftShare } from './domain/matchFlow'
 import { addMatchGuest, canRecordMatchProposal, createGuestMatchProposal, type GuestMatchPlanner, type GuestMatchProposal, type MatchGuest } from './domain/matchGuests'
 import { describeMatchProposal } from './domain/matchmakingExplanation'
+import { nextCallupSelection, type ApplyPlan } from './domain/callupListReview'
+import { createListedPlayers, type CreateOutcome } from './lib/callupListCreate'
+import type { ListApplyOptions } from './views/WhatsAppListImport'
 import { noTeamAssignments, swapDraftPlayers, TeamAssignmentError, type DraftTeam, type TeamAssignments } from './domain/teamAssignments'
 import { TeamAssignmentControls } from './views/TeamAssignmentControls'
 import { CallupGroupChips } from './views/CallupGroupChips'
@@ -42,6 +45,7 @@ const PlayerDetail = lazy(() => import('./views/PlayerDetail'))
 const PlayerChemistryPanel = lazy(() => import('./views/PlayerChemistryPanel'))
 const LandingPage = lazy(() => import('./views/LandingPage'))
 const AdminPage = lazy(() => import('./views/AdminPage'))
+const WhatsAppListImport = lazy(() => import('./views/WhatsAppListImport'))
 
 type Tab = 'squad' | 'match' | 'history'
 type ThemePreference = 'system' | 'light' | 'dark'
@@ -567,6 +571,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const [draft, setDraft] = useState(blankDraft)
   const [editorOpen, setEditorOpen] = useState(false)
   const [assessmentOpen, setAssessmentOpen] = useState(false)
+  const [listImportOpen, setListImportOpen] = useState(false)
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null)
   const [pendingResult, setPendingResult] = useState<RecordedResult | null>(null)
   const [editingHistory, setEditingHistory] = useState<HistoryEntry | null>(null)
@@ -974,6 +979,31 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo guardar el jugador.') }
     finally { if (generation === rosterGeneration.current) setSaving(false) }
   }
+  const applyCallupList = async (plan: ApplyPlan, options: ListApplyOptions): Promise<CreateOutcome> => {
+    if (!canManageRatings || !rosterId) throw new Error('No podés editar la convocatoria de este plantel.')
+    const generation = rosterGeneration.current
+    const scale = active.length ? inferRatingScale(active) : 100
+    setSaving(true)
+    try {
+      const outcome = await createListedPlayers(plan.creates, { rating: options.rating, confidence: options.confidence, scale, rosterSize: players.length }, (player) => createPlayer(rosterId, player))
+      if (generation !== rosterGeneration.current) { setListImportOpen(false); return outcome }
+      const created = [...outcome.created.values()]
+      if (created.length) setPlayers((current) => [...current, ...created])
+      if (outcome.failed.size) return outcome
+      let nextGuests = guests
+      const guestIds: string[] = []
+      for (const { name } of plan.guests) {
+        const next = addMatchGuest(nextGuests, name)
+        if (next !== nextGuests) { guestIds.push(next[next.length - 1]!.id); nextGuests = next }
+      }
+      const listed = [...plan.playerIds, ...created.map(({ id }) => id), ...guestIds]
+      setGuests(nextGuests)
+      setSelected((current) => nextCallupSelection({ current, keep: new Set(assignments.keys()), listed, replace: options.replace }))
+      setAssignmentError(null); discardProposal(); setListImportOpen(false)
+      setMessage(`📋 Convocatoria armada desde la lista: ${listed.length} convocados${created.length ? `, ${created.length} ${created.length === 1 ? 'jugador nuevo' : 'jugadores nuevos'} en el plantel` : ''}.`)
+      return outcome
+    } finally { if (generation === rosterGeneration.current) setSaving(false) }
+  }
   const resetLearning = async (player: Player) => {
     if (!canManageRatings || saving || !window.confirm(`¿Reiniciar la media aprendida de ${player.name}? Se conservarán los partidos.`)) return
     const generation = rosterGeneration.current
@@ -1143,6 +1173,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
         <div className="panel-heading">
           <div><p className="eyebrow">1 · CONVOCATORIA</p><h2>¿Quiénes vinieron?</h2>
             <p className="callup-counter">👥 {selectedPlayers.length} de {active.length} del plantel{guests.length > 0 ? ` · ${selectedGuests.length} invitados` : ''}</p>
+            {canManageRatings && <button type="button" className="paste-list-trigger" aria-haspopup="dialog" disabled={saving} onClick={() => setListImportOpen(true)}><span aria-hidden="true">📋</span>Pegar lista de WhatsApp</button>}
           </div>
           <div className="callup-actions">
             <button type="button" className="make-teams-button" disabled={saving} onClick={makeTeams}>Armar equipos →</button>
@@ -1216,6 +1247,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       setPlayers((current) => current.map((entry) => updated.find((player) => player.id === entry.id) ?? entry))
       discardProposal(); setAssessmentOpen(false); setMessage('⚖️ Medias reajustadas con el orden que armaste.')
     }} /></Suspense>}
+    {listImportOpen && canManageRatings && rosterId && <Suspense fallback={null}><WhatsAppListImport key={rosterId} players={active} scale={active.length ? inferRatingScale(active) : 100} rosterMean={rosterMean}
+      hasSelection={selected.size > 0} onApply={applyCallupList} onClose={() => setListImportOpen(false)} /></Suspense>}
     {editorOpen && <PlayerEditor draft={draft} editingPlayer={editingPlayer} players={active} saving={saving} onClose={() => setEditorOpen(false)} onSubmit={(event) => void savePlayer(event)} onChange={setDraft} />}
     {pendingResult && recordableMatch && <ResultEditor result={pendingResult} goalDifference={goalDifference} saving={saving} participants={[...recordableMatch.teamOne.players, ...recordableMatch.teamTwo.players]} performanceRatings={performanceRatings} goalDrafts={goalDrafts} onPlayerGoalsChange={setPlayerGoals} onClose={closeResultEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onSave={() => void record(pendingResult)} />}
     {teamSwapOpen && match && <TeamSwapDialog teams={match} manual={customMode || !officialProposal} selection={manualSelection} assignments={assignments}
