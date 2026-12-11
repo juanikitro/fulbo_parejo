@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createPlayer, latestPlayerOffsets, loadPlayers, manageMatchHistory, recordGuestMatch, toChemistryHistory, toHistoryEntries, toHistoryPage, toPlayerMatchHistoryEntries, updatePlayer, type HistoryEntry } from './repository'
+import { createPlayer, deleteMyAccount, loadAccountDeletionPreview, latestPlayerOffsets, loadPlayers, manageMatchHistory, recordGuestMatch, toChemistryHistory, toHistoryEntries, toHistoryPage, toPlayerMatchHistoryEntries, updatePlayer, type HistoryEntry } from './repository'
 
 const { from, rpc } = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn() }))
 vi.mock('./supabase', () => ({ supabase: { from, rpc } }))
@@ -174,5 +174,24 @@ describe('guest match results', () => {
     }])
     expect(entry.guests).toEqual([{ name: 'Zoe', team: 1, goals: null }, { name: 'Luz', team: 1, goals: 0 }, { name: 'Beto', team: 2, goals: 1 }, { name: 'Ana', team: null, goals: null }])
     expect(toHistoryEntries([{ id: 'x', created_at: 'd', match_results: { outcome: 'draw', goal_difference: null }, match_participants: [] }])[0].guests).toEqual([])
+  })
+})
+
+describe('account deletion', () => {
+  it('reads the preview and deletes with the confirmation word through the RPCs', async () => {
+    vi.clearAllMocks()
+    rpc.mockReturnValueOnce({ data: [{ roster_id: 'a', roster_name: 'Shared', outcome: 'transfer', new_owner_name: 'Ana' }], error: null })
+    await expect(loadAccountDeletionPreview()).resolves.toEqual([{ rosterId: 'a', rosterName: 'Shared', outcome: 'transfer', newOwnerName: 'Ana' }])
+    expect(rpc).toHaveBeenNthCalledWith(1, 'account_deletion_preview')
+
+    rpc.mockReturnValueOnce({ error: null })
+    await deleteMyAccount()
+    expect(rpc).toHaveBeenNthCalledWith(2, 'delete_my_account', { p_confirmation: 'BORRAR' })
+  })
+
+  it('surfaces RPC errors', async () => {
+    vi.clearAllMocks()
+    rpc.mockReturnValueOnce({ error: new Error('boom') })
+    await expect(deleteMyAccount()).rejects.toThrow('boom')
   })
 })

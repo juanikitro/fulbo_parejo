@@ -11,6 +11,14 @@
         X-Content-Type-Options "nosniff"
         Permissions-Policy "camera=(), geolocation=(), microphone=()"
     }
-    try_files {path} /index.html
-    file_server
+    # Domain verification files are served as-is; a missing one must 404, never fall back to the SPA shell.
+    @wellknown path /.well-known/*
+    handle @wellknown {
+        header /.well-known/assetlinks.json Content-Type "application/json"
+        file_server
+    }
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
 }
