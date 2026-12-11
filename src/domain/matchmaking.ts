@@ -6,6 +6,8 @@ import { RATING_SCALE } from './elo'
 
 const GOALKEEPER_COMPENSATION = 0.4
 const CHEMISTRY_WEIGHT = 0.08
+// Outweighs any rating gap but stays below the keeper-distribution penalty (100 per missing keeper).
+const GOALKEEPER_ORDER_PENALTY = 50
 const DEFAULT_GUEST_WEIGHT = 6
 
 const total = (players: Player[]) => players.reduce((sum, player) => sum + operationalRating(player), 0)
@@ -23,6 +25,18 @@ const rosterCandidate = (player: Player) => ({
 const candidateTotal = (players: Candidate[]) => players.reduce((sum, player) => sum + player.rating, 0)
 const isPrimaryKeeper = (player: Candidate) => isGoalkeeper(player.preferredPosition)
 const coversGoalkeeper = (player: Candidate) => isPrimaryKeeper(player) || isGoalkeeper(player.secondaryPosition)
+// 2: a primary keeper plays in goal; 1: only a secondary-position keeper; 0: no keeper.
+const keeperTier = (team: Candidate[]) => team.some(isPrimaryKeeper) ? 2 : team.some(coversGoalkeeper) ? 1 : 0
+const average = (team: Candidate[]) => team.length ? candidateTotal(team) / team.length : 0
+
+// The team with the weaker goalkeeping must end with a strictly higher average; equal tiers just balance.
+const goalkeeperOrderPenalty = (one: Candidate[], two: Candidate[]) => {
+  const [tierOne, tierTwo] = [keeperTier(one), keeperTier(two)]
+  if (tierOne === tierTwo) return 0
+  const [weaker, stronger] = tierOne < tierTwo ? [one, two] : [two, one]
+  const margin = average(weaker) - average(stronger)
+  return margin > 0 ? 0 : GOALKEEPER_ORDER_PENALTY - margin
+}
 type LineupSummary = {
   penalty: number
   standIns: readonly [Candidate | undefined, Candidate | undefined]
@@ -78,7 +92,7 @@ const score = (one: Candidate[], two: Candidate[], context: ScoreContext, chemis
     return candidateTotal(team) + keeperAdjustment - (covered ? 0 : GOALKEEPER_COMPENSATION)
   }
   const strengthGap = Math.abs(strength(one, 0, oneCovered) - strength(two, 1, twoCovered))
-  return strengthGap + (usePositions ? penalty : 0) + goalkeeperPenalty - (teamChemistry(one, chemistry) + teamChemistry(two, chemistry)) * CHEMISTRY_WEIGHT
+  return strengthGap + (usePositions ? penalty : 0) + goalkeeperPenalty + goalkeeperOrderPenalty(one, two) - (teamChemistry(one, chemistry) + teamChemistry(two, chemistry)) * CHEMISTRY_WEIGHT
 }
 
 const splitEven = <T extends Candidate>(players: T[], chemistry: PairChemistry, usePositions: boolean, assignments: TeamAssignments, lineups: LineupLookup) => {

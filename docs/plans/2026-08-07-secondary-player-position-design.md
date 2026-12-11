@@ -83,6 +83,15 @@ y añade una selección amplia de motivos deportivos y de personalidad, incluido
     arquero primario.
   La media operativa mostrada de cada equipo no cambia; la explicación del
   armado indica el valor usado.
+- **Orden de medias por arquero** (2026-12-11): cada equipo tiene un nivel de
+  arquero: principal, sólo secundario o ninguno. Si los niveles difieren, el
+  equipo con peor nivel debe terminar con media estrictamente mayor (sin
+  arquero > arquero secundario > arquero principal). Si ambos tienen arquero
+  principal, el armado empareja las medias lo más posible. La regla pesa 50
+  más la diferencia de medias: le gana a cualquier diferencia de fuerza, pero
+  no a separar arqueros (100). Si las fijaciones de equipo la hacen imposible,
+  queda la propuesta que menos la viola. Ver `goalkeeperOrderPenalty` en
+  `src/domain/matchmaking.ts`.
 - La cancha y la imagen compartida ubican a cada jugador en su rol asignado.
   Un jugador en su secundaria aparece con borde punteado y la posición entre
   paréntesis. La explicación lista "Líneas en cancha" y las secundarias usadas.

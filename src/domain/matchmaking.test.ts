@@ -45,6 +45,29 @@ describe('createMatchProposal', () => {
     const starSide = [proposal.teamOne, proposal.teamTwo].find(({ players }) => players.includes(star))
     expect(starSide?.players.map(({ id }) => id).sort()).toEqual(['star', 'strong'])
   })
+  it('gives the team without a goalkeeper a strictly higher average, even over an exact tie', () => {
+    const proposal = createMatchProposal([makePlayer('keeper', 5, 'PO'), makePlayer('a', 6), makePlayer('b', 5), makePlayer('c', 6)])
+    const keeperSide = [proposal.teamOne, proposal.teamTwo].find(({ players }) => players.some(({ id }) => id === 'keeper'))!
+    const otherSide = keeperSide === proposal.teamOne ? proposal.teamTwo : proposal.teamOne
+    expect(otherSide.operationalRating / otherSide.players.length).toBeGreaterThan(keeperSide.operationalRating / keeperSide.players.length)
+  })
+
+  it('gives the team whose keeper plays out of a secondary position a strictly higher average', () => {
+    const standIn = { ...makePlayer('stand-in', 6, 'DFC'), secondaryPosition: 'PO' as const }
+    const proposal = createMatchProposal([makePlayer('keeper', 6, 'PO'), standIn,
+      makePlayer('a', 7), makePlayer('b', 6), makePlayer('c', 5), makePlayer('d', 4)])
+    const standInSide = [proposal.teamOne, proposal.teamTwo].find(({ players }) => players.includes(standIn))!
+    const keeperSide = standInSide === proposal.teamOne ? proposal.teamTwo : proposal.teamOne
+    expect(keeperSide.players.map(({ id }) => id)).toContain('keeper')
+    expect(standInSide.operationalRating / standInSide.players.length).toBeGreaterThan(keeperSide.operationalRating / keeperSide.players.length)
+  })
+
+  it('evens the averages as much as possible when both teams have a primary keeper', () => {
+    const proposal = createMatchProposal([makePlayer('k1', 8, 'PO'), makePlayer('k2', 4, 'PO'),
+      makePlayer('a', 7), makePlayer('b', 6), makePlayer('c', 5), makePlayer('d', 4)])
+    expect(proposal.balanceGap).toBe(0)
+  })
+
   it('retains the third goalkeeper and every other selected ID in even teams', () => {
     const players = [makePlayer('g1', 7, 'PO'), makePlayer('g2', 7, 'PO'), makePlayer('g3', 7, 'PO'),
       makePlayer('a', 7), makePlayer('b', 7), makePlayer('c', 7)]
