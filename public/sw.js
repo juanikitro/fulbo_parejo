@@ -87,8 +87,13 @@ function text(value, max) {
 }
 
 // Only a relative path on this origin is allowed ("/x", never "//host", "/\host" or a scheme).
+// Control characters and spaces are rejected too: URL parsing strips tabs/newlines, so "/\t/host"
+// would otherwise become "//host". The parsed origin is checked as a last guard.
 function safeUrl(value) {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return '/'
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\x00-\x20\x7f\\]/.test(value)) return '/'
+  try {
+    if (new URL(value, self.location.origin).origin !== self.location.origin) return '/'
+  } catch { return '/' }
   return value
 }
 

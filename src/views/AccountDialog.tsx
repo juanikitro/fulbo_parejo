@@ -11,6 +11,8 @@ type AccountDialogProps = {
   loadPreview: () => Promise<AccountDeletionPreviewEntry[]>
   onDelete: () => Promise<void>
   pushEnv?: PushEnv
+  /** Signed-in account; push on this device follows the account that opted in. */
+  userId: string
 }
 
 type PreviewState =
@@ -20,7 +22,7 @@ type PreviewState =
 
 const errorMessage = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback
 
-export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, onDelete, pushEnv }: AccountDialogProps) {
+export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, onDelete, pushEnv, userId }: AccountDialogProps) {
   const dialogRef = useRef<HTMLElement | null>(null)
   const closeButtonRef = useRef<HTMLButtonElement | null>(null)
   const confirmInputRef = useRef<HTMLInputElement | null>(null)
@@ -58,7 +60,7 @@ export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, o
     if (push.busy) return
     const env = pushEnv ?? browserPushEnv()
     setPush((current) => ({ ...current, busy: true, error: null }))
-    const done = wanted ? enablePush(env) : disablePush(env)
+    const done = wanted ? enablePush(env, userId) : disablePush(env)
     void done.then((result) => {
       setPush({
         support: pushSupport(env),

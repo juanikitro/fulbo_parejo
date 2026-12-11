@@ -3,7 +3,7 @@ import { pushControlView, disablePush, enablePush, isPushEnabled, pushSupport, s
 
 const KEY = 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U'
 
-function setup(overrides: { permission?: NotificationPermission; request?: NotificationPermission; key?: string; existing?: boolean; existingKey?: Uint8Array | null; rpcError?: boolean; noSw?: boolean; noPush?: boolean; noNotification?: boolean } = {}) {
+function setup(overrides: { permission?: NotificationPermission; request?: NotificationPermission; key?: string; existing?: boolean; existingKey?: Uint8Array | null; rpcError?: boolean; noSw?: boolean; noPush?: boolean; noNotification?: boolean; owner?: string | null; neverReady?: boolean } = {}) {
   const calls: string[] = []
   const subJson = { endpoint: 'https://push.example/abc', keys: { p256dh: 'P256', auth: 'AUTH' } }
   const makeSub = (appKey: Uint8Array | null) => ({
@@ -18,14 +18,17 @@ function setup(overrides: { permission?: NotificationPermission; request?: Notif
   const permission = { value: overrides.permission ?? 'default' }
   const requestPermission = vi.fn(async () => { calls.push('request'); permission.value = overrides.request ?? 'granted'; return permission.value })
   const rpc = vi.fn(async (fn: string, args: Record<string, unknown>) => { calls.push(`rpc:${fn}`); return { error: overrides.rpcError ? new Error('rpc') : null } })
+  const ownerBox = { value: overrides.owner === undefined ? 'user-a' : overrides.owner }
   const env: PushEnv = {
     vapidPublicKey: overrides.key ?? KEY,
-    serviceWorker: overrides.noSw ? undefined : { ready: Promise.resolve(registration) },
+    serviceWorker: overrides.noSw ? undefined : { ready: overrides.neverReady ? new Promise<typeof registration>(() => undefined) : Promise.resolve(registration) },
     hasPushManager: !overrides.noPush,
     notification: overrides.noNotification ? undefined : { get permission() { return permission.value }, requestPermission },
     rpc,
+    owner: { get: () => ownerBox.value, set: (id) => { ownerBox.value = id } },
+    readyTimeoutMs: 20,
   }
-  return { env, calls, rpc, subscribe, requestPermission, getSub: () => current }
+  return { env, ownerBox, calls, rpc, subscribe, requestPermission, getSub: () => current }
 }
 
 describe('pushSupport', () => {
@@ -63,33 +66,33 @@ describe('isPushEnabled', () => {
 describe('enablePush', () => {
   it('requests permission, subscribes and registers the keys', async () => {
     const t = setup()
-    expect(await enablePush(t.env)).toEqual({ status: 'enabled' })
+    expect(await enablePush(t.env, 'user-a')).toEqual({ status: 'enabled' })
     expect(t.calls).toEqual(['request', 'subscribe', 'rpc:register_push_subscription'])
     expect(t.subscribe.mock.calls[0][0].userVisibleOnly).toBe(true)
     expect(t.rpc).toHaveBeenCalledWith('register_push_subscription', { p_endpoint: 'https://push.example/abc', p_p256dh: 'P256', p_auth: 'AUTH' })
   })
   it('returns a typed result and does not subscribe when permission is not granted', async () => {
     const t = setup({ request: 'denied' })
-    expect(await enablePush(t.env)).toEqual({ status: 'denied' })
+    expect(await enablePush(t.env, 'user-a')).toEqual({ status: 'denied' })
     expect(t.subscribe).not.toHaveBeenCalled()
-    expect((await enablePush(setup({ request: 'default' }).env))).toEqual({ status: 'dismissed' })
+    expect((await enablePush(setup({ request: 'default' }).env, 'user-a'))).toEqual({ status: 'dismissed' })
   })
   it('refuses when unsupported or unconfigured without prompting', async () => {
     const t = setup({ key: '' })
-    expect(await enablePush(t.env)).toEqual({ status: 'unconfigured' })
+    expect(await enablePush(t.env, 'user-a')).toEqual({ status: 'unconfigured' })
     expect(t.requestPermission).not.toHaveBeenCalled()
-    expect(await enablePush(setup({ noPush: true }).env)).toEqual({ status: 'unsupported' })
+    expect(await enablePush(setup({ noPush: true }).env, 'user-a')).toEqual({ status: 'unsupported' })
   })
   it('rolls back the browser subscription when the server registration fails', async () => {
     const t = setup({ rpcError: true })
-    const result = await enablePush(t.env)
+    const result = await enablePush(t.env, 'user-a')
     expect(result.status).toBe('error')
     expect(t.calls).toEqual(['request', 'subscribe', 'rpc:register_push_subscription', 'unsubscribe'])
   })
   it('reports a subscribe failure as an error', async () => {
     const t = setup()
     t.subscribe.mockRejectedValueOnce(new Error('boom'))
-    expect((await enablePush(t.env)).status).toBe('error')
+    expect((await enablePush(t.env, 'user-a')).status).toBe('error')
   })
 })
 
@@ -117,33 +120,33 @@ describe('syncPushSubscription', () => {
   it('never prompts or subscribes when permission is not granted', async () => {
     for (const permission of ['default', 'denied'] as const) {
       const t = setup({ permission, existing: true })
-      await syncPushSubscription(t.env)
+      await syncPushSubscription(t.env, 'user-a')
       expect(t.calls).toEqual([])
     }
   })
   it('does nothing when granted but there is no subscription', async () => {
     const t = setup({ permission: 'granted' })
-    await syncPushSubscription(t.env)
+    await syncPushSubscription(t.env, 'user-a')
     expect(t.calls).toEqual([])
   })
   it('re-registers the existing subscription', async () => {
     const t = setup({ permission: 'granted', existing: true })
-    await syncPushSubscription(t.env)
+    await syncPushSubscription(t.env, 'user-a')
     expect(t.calls).toEqual(['rpc:register_push_subscription'])
     expect(t.requestPermission).not.toHaveBeenCalled()
   })
   it('silently resubscribes when the VAPID key rotated', async () => {
     const t = setup({ permission: 'granted', existing: true, existingKey: new Uint8Array([4, 1, 2, 3]) })
-    await syncPushSubscription(t.env)
+    await syncPushSubscription(t.env, 'user-a')
     expect(t.calls).toEqual(['unsubscribe', 'subscribe', 'rpc:register_push_subscription'])
     expect(t.requestPermission).not.toHaveBeenCalled()
   })
   it('does nothing when unconfigured and never throws', async () => {
     const t = setup({ permission: 'granted', existing: true, key: '' })
-    await syncPushSubscription(t.env)
+    await syncPushSubscription(t.env, 'user-a')
     expect(t.calls).toEqual([])
     const failing = setup({ permission: 'granted', existing: true, rpcError: true })
-    await expect(syncPushSubscription(failing.env)).resolves.toBeUndefined()
+    await expect(syncPushSubscription(failing.env, 'user-a')).resolves.toBeUndefined()
   })
 })
 
@@ -154,5 +157,42 @@ describe('pushControlView', () => {
     expect(pushControlView('denied', false, false)).toMatchObject({ kind: 'note', text: expect.stringContaining('Bloqueaste') })
     expect(pushControlView('default', true, false)).toEqual({ kind: 'toggle', checked: false, disabled: false })
     expect(pushControlView('granted', true, true)).toEqual({ kind: 'toggle', checked: true, disabled: true })
+  })
+})
+
+describe('per-account opt-in on a shared device', () => {
+  it('remembers which account enabled push and forgets it on disable', async () => {
+    const t = setup({ owner: null })
+    expect(await enablePush(t.env, 'user-a')).toEqual({ status: 'enabled' })
+    expect(t.ownerBox.value).toBe('user-a')
+    expect(await disablePush(t.env)).toEqual({ status: 'disabled' })
+    expect(t.ownerBox.value).toBeNull()
+  })
+  it('re-registers only for the account that opted in', async () => {
+    const t = setup({ permission: 'granted', existing: true, owner: 'user-a' })
+    await syncPushSubscription(t.env, 'user-a')
+    expect(t.calls).toEqual(['rpc:register_push_subscription'])
+  })
+  it('drops a subscription left by another account instead of moving it to the new one', async () => {
+    const t = setup({ permission: 'granted', existing: true, owner: 'user-a' })
+    await syncPushSubscription(t.env, 'user-b')
+    expect(t.calls).toEqual(['unsubscribe'])
+    expect(t.ownerBox.value).toBeNull()
+  })
+  it('drops a subscription with no recorded owner', async () => {
+    const t = setup({ permission: 'granted', existing: true, owner: null })
+    await syncPushSubscription(t.env, 'user-b')
+    expect(t.calls).toEqual(['unsubscribe'])
+  })
+})
+
+describe('a service worker that never becomes ready', () => {
+  it('ends enablePush with an error instead of hanging', async () => {
+    const t = setup({ neverReady: true })
+    expect((await enablePush(t.env, 'user-a')).status).toBe('error')
+  })
+  it('ends isPushEnabled and disablePush', async () => {
+    expect(await isPushEnabled(setup({ permission: 'granted', neverReady: true }).env)).toBe(false)
+    expect((await disablePush(setup({ neverReady: true }).env)).status).toBe('error')
   })
 })

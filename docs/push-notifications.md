@@ -46,7 +46,7 @@ Code: `supabase/migrations/20261212140000_push_notifications.sql`, `infra/railwa
 | Rule | Behavior |
 |------|----------|
 | Idempotency | `dedupe_key` is unique; editing a result does not notify again; the account that recorded the result is excluded |
-| Leases | A claimed notice is leased for 2 minutes; a crashed sender's notices come back after that |
+| Leases | A claimed notice is leased for 2 minutes; a crashed sender's notices come back after that. `push_complete` does not check lease ownership, so a sender stalled past its lease can at worst cause one duplicate notice (the shared `tag` collapses it on the device) |
 | Retries | Delays 1 min, 5 min, 30 min, 2 h; at most 5 attempts, then `failed` |
 | Rate limit | At most 4 sent per hour per account; beyond that the notice is **skipped** (a late result notice is noise) |
 | Quiet hours | Deferred to the end of the window in the account's time zone |
@@ -61,8 +61,9 @@ Code: `supabase/migrations/20261212140000_push_notifications.sql`, `infra/railwa
 - **SSRF.** The endpoint host is allow-listed in the database (check constraint) and again in the sender before each request.
 - **Sender role.** `fulbo_push_sender` is `NOLOGIN NOINHERIT`, can execute only 4 functions (`push_claim_batch`, `push_complete`, `push_record_delivery`, `push_prune`), has no table privileges and no access to the `auth` schema. The SQL suite `supabase/tests/push_notifications.sql` asserts this.
 - **Payload** holds only what Mi ficha already shows. Logs never include endpoints, keys or user ids.
-- **Lifecycle.** Sign-out removes the device. Account deletion cascades. The endpoint moves to the last account that registers it: endpoints are unguessable device secrets, so a shared device follows its current user.
-- **`--allow-env` is unrestricted** in the sender: `web-push` loads `debug`, which enumerates `process.env`, and Deno only allows that with an unrestricted flag. Acceptable because the container holds only its own variables (database URL, VAPID keys, subject) and has no public route.
+- **Lifecycle.** Sign-out removes the device (server row and browser subscription, with a 3 s cap so a stuck service worker cannot block sign-out). Account deletion cascades. The device remembers which account opted in (`localStorage` key `fulbo-parejo-push-owner`); if another account signs in and finds a leftover subscription (for example, the previous sign-out cleanup did not finish), it unsubscribes it instead of adopting it, so nobody receives notices they did not opt in to. At the database level the endpoint belongs to the last account that registers it: endpoints are unguessable device secrets.
+- **Notification target.** The service worker opens only same-origin relative paths; control characters, spaces and backslashes fall back to `/` (URL parsing strips tabs, so `/\t/host` would otherwise become `//host`).
+- **`--allow-env` is unrestricted** in the sender: `web-push` loads `debug`, which enumerates `process.env`, and Deno only allows that with an unrestricted flag. Acceptable because the container holds only its own variables (database URL, VAPID keys, subject) and has no public route. Never attach shared or reference variables from other services to `push-sender`.
 
 ## 7. Setup (variable names only, never values)
 

@@ -561,7 +561,7 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
       if (!live) return
       if (actor.current !== id) setAdminAccess(null)
       // Refresh this device's push subscription for the signed-in account (never prompts).
-      if (id && actor.current !== id) void syncPushSubscription(browserPushEnv())
+      if (id && actor.current !== id) void syncPushSubscription(browserPushEnv(), id)
       actor.current = id
       setUserId(id)
       setSessionReady(true)
@@ -1537,7 +1537,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       accountLink={rosterId ? <Suspense fallback={<TabLoader label="Cargando cuenta…" />}><PlayerAccountLink key={detailPlayer.id} rosterId={rosterId} player={players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer} /></Suspense> : undefined} /></Suspense>}
     {previewPlayer && <PlayerPreviewSheet player={players.find(({ id }) => id === previewPlayer.id) ?? previewPlayer} onClose={() => setPreviewPlayer(null)} onOpenDetail={(player) => { setPreviewPlayer(null); void openPlayerDetail(player) }} />}
     {ratingInfoOpen && <RatingInfo onClose={() => setRatingInfoOpen(false)} />}
-    {accountOpen && <AccountDialog busy={saving} onClose={() => setAccountOpen(false)} onSignOut={() => void logout()} loadPreview={loadAccountDeletionPreview} onDelete={deleteAccount} />}
+    {accountOpen && <AccountDialog userId={userId ?? ''} busy={saving} onClose={() => setAccountOpen(false)} onSignOut={() => void logout()} loadPreview={loadAccountDeletionPreview} onDelete={deleteAccount} />}
     {guest && loginGate && <LoginGateDialog reason={loginGate} playerCount={active.length} onClose={() => setLoginGate(null)} onLogin={() => { setLoginGate(null); guest.onLogin() }} />}
     {accessOpen && <RosterAccessDialog actorRole={rosterRole} entries={accessEntries} loading={accessLoading} loadError={accessLoadError} inviteError={accessActionError} inviting={inviting} actionUserId={actionUserId} onClose={closeAccess} onInvite={(role) => void invite(role)} onChangeRole={(entry, role) => void changeAccess(entry, role)} onRemove={(entry) => void changeAccess(entry, 'remove')} onTransfer={(entry) => void changeAccess(entry, 'transfer')} />}
     {confirmSheet}

@@ -29,7 +29,13 @@ export type PushEnv = {
   hasPushManager: boolean
   notification?: { readonly permission: NotificationPermission | string; requestPermission(): Promise<NotificationPermission | string> }
   rpc: (fn: 'register_push_subscription' | 'unregister_push_subscription', args: Record<string, string>) => Promise<{ error: unknown }>
+  /** The account that opted in on this device; push follows that account only. */
+  owner?: { get(): string | null; set(userId: string | null): void }
+  /** How long to wait for the service worker before giving up (default 5 s). */
+  readyTimeoutMs?: number
 }
+
+const OWNER_KEY = 'fulbo-parejo-push-owner'
 
 export function browserPushEnv(): PushEnv {
   const hasWindow = typeof window !== 'undefined'
@@ -41,6 +47,10 @@ export function browserPushEnv(): PushEnv {
     rpc: async (fn, args) => {
       if (!supabase) return { error: new Error('Falta configurar Supabase.') }
       return supabase.rpc(fn, args)
+    },
+    owner: {
+      get: () => { try { return localStorage.getItem(OWNER_KEY) } catch { return null } },
+      set: (userId) => { try { if (userId) localStorage.setItem(OWNER_KEY, userId); else localStorage.removeItem(OWNER_KEY) } catch { /* storage unavailable */ } },
     },
   }
 }
@@ -61,7 +71,9 @@ export function urlBase64ToUint8Array(key: string) {
 const errorText = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback
 
 async function currentSubscription(env: PushEnv) {
-  const registration = await env.serviceWorker!.ready
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('El servicio de avisos no está listo. Volvé a intentarlo.')), env.readyTimeoutMs ?? 5000) })
+  const registration = await Promise.race([env.serviceWorker!.ready, timeout]).finally(() => clearTimeout(timer))
   return { registration, subscription: await registration.pushManager.getSubscription() }
 }
 
@@ -84,7 +96,7 @@ export async function isPushEnabled(env: PushEnv) {
  * Asks for permission and subscribes this device. It MUST only be called from a user gesture
  * (a click or change handler), never on load: browsers ignore or penalise unprompted requests.
  */
-export async function enablePush(env: PushEnv): Promise<EnablePushResult> {
+export async function enablePush(env: PushEnv, userId: string): Promise<EnablePushResult> {
   const support = pushSupport(env)
   if (support === 'unsupported' || support === 'unconfigured') return { status: support }
   if (support === 'denied') return { status: 'denied' }
@@ -100,6 +112,7 @@ export async function enablePush(env: PushEnv): Promise<EnablePushResult> {
       await subscription.unsubscribe().catch(() => false)
       return { status: 'error', message: errorText(error, 'No se pudieron activar los avisos.') }
     }
+    env.owner?.set(userId)
     return { status: 'enabled' }
   } catch (error) {
     return { status: 'error', message: errorText(error, 'No se pudieron activar los avisos.') }
@@ -110,6 +123,7 @@ export async function disablePush(env: PushEnv): Promise<DisablePushResult> {
   if (!env.serviceWorker) return { status: 'disabled' }
   try {
     const { subscription } = await currentSubscription(env)
+    env.owner?.set(null)
     if (!subscription) return { status: 'disabled' }
     // A network failure must not keep the device subscribed: the sender drops dead endpoints on 404/410.
     await Promise.resolve(env.rpc('unregister_push_subscription', { p_endpoint: subscription.endpoint })).catch(() => undefined)
@@ -126,15 +140,23 @@ const sameKey = (buffer: ArrayBuffer, key: Uint8Array) => {
 }
 
 /**
- * For app start after sign-in. Never prompts: it only acts when permission is already granted.
+ * For app start after sign-in. Never prompts: it only acts when permission is already granted and
+ * this account is the one that opted in on this device.
  * Re-registers the subscription (the sender may have deleted the server copy after a 404/410) and
  * silently resubscribes when the configured VAPID key changed. Never throws.
  */
-export async function syncPushSubscription(env: PushEnv): Promise<void> {
+export async function syncPushSubscription(env: PushEnv, userId: string): Promise<void> {
   if (pushSupport(env) !== 'granted') return
   try {
     const { registration, subscription } = await currentSubscription(env)
     if (!subscription) return
+    if (env.owner && env.owner.get() !== userId) {
+      // Left by another account (its sign-out cleanup did not finish): never move it to this account,
+      // which did not opt in. Unsubscribing kills the endpoint; the sender then deletes it on 404/410.
+      await subscription.unsubscribe()
+      env.owner.set(null)
+      return
+    }
     let active = subscription
     const applied = subscription.options?.applicationServerKey
     const wanted = urlBase64ToUint8Array(env.vapidPublicKey)

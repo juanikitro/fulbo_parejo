@@ -188,7 +188,7 @@ it('truncates oversized text', async () => {
 })
 
 it('only keeps same-origin relative paths as the notification target', async () => {
-  for (const url of ['https://evil.example', '//evil.example', 'javascript:alert(1)', '/\\evil.example', 5, 'mi-ficha']) {
+  for (const url of ['https://evil.example', '//evil.example', 'javascript:alert(1)', '/\\evil.example', 5, 'mi-ficha', '/\t/evil.example', '/\n/evil.example', '/\r/evil.example', ' /x']) {
     shown = []
     await run('push', pushEvent({ title: 'x', body: 'y', url }))
     expect(shown[0].options.data.url, String(url)).toBe('/')
