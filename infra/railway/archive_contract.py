@@ -16,6 +16,9 @@ GUEST_RESULT_TABLES = frozenset({"match_guests"})
 # like the rest so a restore is an exact copy; a missing or stale row only makes the next replay full.
 # Only valid on the timeline generation, with its data and RLS.
 RATING_STATE_TABLES = frozenset({"roster_rating_state"})
+# Public match links of 20261212100000_public_matches. Only valid on the timeline generation,
+# with its data and RLS (the table has RLS and no client grants; links stay valid after a restore).
+PUBLIC_MATCH_TABLES = frozenset({"public_matches"})
 PRIVATE_NAMESPACE = (b"SCHEMA - match_proposal_private ", b"ACL - SCHEMA match_proposal_private ")
 MIGRATION_OBJECTS = (
     b"TABLE fulbo_parejo player_rating_events ",
@@ -44,7 +47,7 @@ class ArchivePlan:
 
 
 def archive_plan(toc, *, expect_migrated=False):
-    """Admit only the complete legacy or timeline-plus-privacy generation (with or without the Elo snapshot pair, guest results and the rating state)."""
+    """Admit only the complete legacy or timeline-plus-privacy generation (with or without the Elo snapshot pair, guest results, the rating state and public match links)."""
     entries = tuple((match[1], line) for line in toc.splitlines() if (match := TOC_ENTRY.fullmatch(line)))
 
     def find(prefix):
@@ -60,10 +63,12 @@ def archive_plan(toc, *, expect_migrated=False):
     elo_snapshot = migrated and any(table.decode() in ELO_SNAPSHOT_TABLES for table in actual_tables)
     guest_results = migrated and any(table.decode() in GUEST_RESULT_TABLES for table in actual_tables)
     rating_state = migrated and any(table.decode() in RATING_STATE_TABLES for table in actual_tables)
+    public_matches = migrated and any(table.decode() in PUBLIC_MATCH_TABLES for table in actual_tables)
     expected_tables = (APP_TABLES | ({"player_rating_events"} if migrated else set())
                        | (ELO_SNAPSHOT_TABLES if elo_snapshot else set())
                        | (GUEST_RESULT_TABLES if guest_results else set())
-                       | (RATING_STATE_TABLES if rating_state else set()))
+                       | (RATING_STATE_TABLES if rating_state else set())
+                       | (PUBLIC_MATCH_TABLES if public_matches else set()))
     required_rows = (b"TABLE DATA auth users ",) + tuple(
         f"{kind} fulbo_parejo {table} ".encode()
         for kind in ("TABLE DATA", "ROW SECURITY") for table in expected_tables
