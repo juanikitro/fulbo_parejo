@@ -5,3 +5,18 @@ supabase/.temp/
 node_modules/
 dist/
 *.tsbuildinfo
+
+# Android TWA (see docs/play-store.md): never commit keys or build outputs
+*.jks
+*.keystore
+android/**/build/
+android/build/
+android/.gradle/
+.gradle/
+android/local.properties
+local.properties
+android/app-release-*
+android/assetlinks.json
+android-out/
+*.aab
+*.apk
