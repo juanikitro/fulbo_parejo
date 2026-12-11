@@ -147,11 +147,14 @@ const traitCopy = {
   midfield: ['Dueños del medio', 'Superioridad en la mitad de la cancha para manejar los tiempos.'],
   attack: ['Pólvora arriba', 'Más nombres de ataque: si encuentran espacios, lastiman.'],
   goalkeeper: ['Arco asegurado', 'Arquero de oficio bajo los tres palos.'],
+  mirror: ['Espejo táctico', 'Mismo dibujo que el rival, línea por línea: lo define la ejecución.'],
   balance: ['Equilibrio total', 'Orden de punta a punta, sin regalar ninguna zona.'],
 } as const
 
 function trait(team: PublicTeam, rival: PublicTeam): keyof typeof traitCopy {
   const count = ({ players }: PublicTeam, line: PositionLine) => players.filter(({ position }) => position && positionLine[position] === line).length
+  const lines = ['goalkeeper', 'defence', 'midfield', 'attack'] as const
+  if (team.players.some(({ position }) => position) && lines.every((line) => count(team, line) === count(rival, line))) return 'mirror'
   const edges = (['defence', 'midfield', 'attack'] as const).map((line) => [line, count(team, line) - count(rival, line)] as const)
   const [line, edge] = edges.reduce((best, entry) => entry[1] > best[1] ? entry : best)
   if (edge > 0) return line

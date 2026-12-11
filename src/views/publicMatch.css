@@ -66,7 +66,7 @@
 .pm-duel-title small { color: var(--fp-muted); font: 500 11px var(--fp-mono); }
 .pm-duel-players { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; font-weight: 700; }
 .pm-duel-players span { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
-.pm-duel-players span:last-child { justify-content: flex-end; text-align: right; flex-direction: row-reverse; }
+.pm-duel-players span:last-child { flex-direction: row-reverse; justify-content: flex-start; text-align: right; }
 .pm-duel-players b { color: var(--fp-red); font: 400 13px var(--fp-display); }
 .pm-identities { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .pm-identity { padding: 14px; border-radius: var(--fp-r-lg); }
@@ -92,6 +92,8 @@
 .pm-cta-link:hover { transform: translateY(-1px); filter: brightness(1.04); }
 .pm-cta-link:hover b { transform: translateX(3px); }
 .pm-cta-link:active { transform: translateY(2px); box-shadow: 0 1px 0 #b7801f; }
+.pm-cta-link:focus-visible { outline: 3px solid var(--fp-ink); outline-offset: 3px; }
+.pm-close .pm-cta-link:focus-visible { outline-color: #fbf7ea; }
 .pm-cta-compact { min-height: 44px; padding: 10px 14px; font-size: 13px; box-shadow: 0 2px 0 #b7801f; }
 .pm-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
 .pm-secondary {

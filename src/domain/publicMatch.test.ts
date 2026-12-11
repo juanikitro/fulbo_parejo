@@ -96,6 +96,14 @@ describe('describePublicReading', () => {
     expect(texts.join(' ')).not.toMatch(/\d/)
   })
 
+  it('calls identical shapes a tactical mirror for both teams', () => {
+    const mirrored: PublicLineup = { teams: [
+      { name: 'A', players: [{ name: 'X', icon: '⚽', color: '#000000', position: 'MC', secondary: false, guest: false }] },
+      { name: 'B', players: [{ name: 'Y', icon: '⚽', color: '#000000', position: 'MD', secondary: false, guest: false }] },
+    ], unassigned: null }
+    expect(describePublicReading(mirrored, { verdict: 'parejo', partnerships: [null, null] }).teams.map(({ trait }) => trait)).toEqual(['Espejo táctico', 'Espejo táctico'])
+  })
+
   it('falls back to balance when positions are unknown', () => {
     const bare: PublicLineup = { teams: [
       { name: 'A', players: [{ name: 'X', icon: '⚽', color: '#000000', position: null, secondary: false, guest: false }] },

@@ -37,7 +37,9 @@ function PublicPitch({ team }: { team: PublicTeam }) {
 }
 
 function Cta({ compact = false }: { compact?: boolean }) {
-  return <a className={compact ? 'pm-cta-link pm-cta-compact' : 'pm-cta-link'} href="/">Armá el partido de tu grupo <b aria-hidden="true">→</b></a>
+  return compact
+    ? <a className="pm-cta-link pm-cta-compact" href="/" aria-label="Armá el partido de tu grupo">Armá el tuyo <b aria-hidden="true">→</b></a>
+    : <a className="pm-cta-link" href="/">Armá el partido de tu grupo <b aria-hidden="true">→</b></a>
 }
 
 function Unavailable({ title, text, retry }: { title: string; text: string; retry?: () => void }) {
