@@ -7,6 +7,10 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone"],
+  "orientation": "portrait",
+  "categories": ["sports", "lifestyle", "utilities"],
+  "launch_handler": { "client_mode": "navigate-existing" },
   "background_color": "#f4f1e7",
   "theme_color": "#0d4c36",
   "icons": [
@@ -14,5 +18,30 @@
     { "src": "/pwa-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "/pwa-icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
     { "src": "/pwa-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Nuevo partido",
+      "short_name": "Nuevo",
+      "url": "/?tab=match",
+      "icons": [{ "src": "/shortcut-96.png", "sizes": "96x96", "type": "image/png" }]
+    },
+    {
+      "name": "Cargar resultado",
+      "short_name": "Resultado",
+      "url": "/?tab=match&action=result",
+      "icons": [{ "src": "/shortcut-96.png", "sizes": "96x96", "type": "image/png" }]
+    },
+    {
+      "name": "Plantel",
+      "short_name": "Plantel",
+      "url": "/?tab=squad",
+      "icons": [{ "src": "/shortcut-96.png", "sizes": "96x96", "type": "image/png" }]
+    }
+  ],
+  "share_target": { "action": "/", "method": "GET", "params": { "title": "share_title", "text": "share_text", "url": "share_url" } },
+  "screenshots": [
+    { "src": "/screenshots/callup.png", "sizes": "390x844", "type": "image/png", "form_factor": "narrow", "label": "Elegí quiénes vinieron al partido" },
+    { "src": "/screenshots/teams.png", "sizes": "390x844", "type": "image/png", "form_factor": "narrow", "label": "Equipos parejos armados al instante" }
   ]
 }

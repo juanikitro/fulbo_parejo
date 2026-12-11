@@ -2,6 +2,10 @@
 
 Organizador mobile-first de equipos equilibrados con medias bayesianas que aprenden de cada partido.
 
+## Mobile first
+
+La app se diseña y verifica primero en celular (PWA instalada y TWA de Android). Reglas, auditoría y backlog de mejoras mobile: [docs/mobile-first.md](docs/mobile-first.md).
+
 ## Desarrollo local
 
 1. Copiá `.env.example` como `.env.local` y cargá la URL y la clave publicable de Supabase.

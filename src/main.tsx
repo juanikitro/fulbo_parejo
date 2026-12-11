@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import { resolvePublicRoute } from './lib/publicRoutes'
 import { DeleteAccountPage, PrivacyPage } from './views/LegalPages'
+import OfflineBanner from './views/OfflineBanner'
 import { publicMatchToken } from './lib/publicMatchRoute'
 // Self-hosted brand fonts: the production CSP only allows same-origin fonts and styles.
 import '@fontsource/manrope/500.css'
@@ -31,4 +32,9 @@ const page = publicToken !== null
   ? <Suspense fallback={null}><PublicMatchPage token={publicToken} /></Suspense>
   : publicRoute === 'privacy' ? <PrivacyPage /> : publicRoute === 'delete-account' ? <DeleteAccountPage /> : <App />
 
-createRoot(document.getElementById('root')!).render(<StrictMode>{page}</StrictMode>)
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <OfflineBanner />
+    {page}
+  </StrictMode>,
+)

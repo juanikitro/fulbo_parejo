@@ -5,11 +5,11 @@
   "launcherName": "Fulbo Parejo",
   "display": "standalone",
   "themeColor": "#0d4c36",
-  "themeColorDark": "#0d4c36",
+  "themeColorDark": "#08100b",
   "navigationColor": "#0d4c36",
-  "navigationColorDark": "#0d4c36",
+  "navigationColorDark": "#08100b",
   "navigationDividerColor": "#0d4c36",
-  "navigationDividerColorDark": "#0d4c36",
+  "navigationDividerColorDark": "#08100b",
   "backgroundColor": "#f4f1e7",
   "enableNotifications": false,
   "startUrl": "/",
@@ -22,7 +22,26 @@
   },
   "appVersionCode": 1,
   "appVersion": "1.0.0",
-  "shortcuts": [],
+  "shortcuts": [
+    {
+      "name": "Nuevo partido",
+      "shortName": "Nuevo",
+      "url": "https://fulboparejo.juanikitro.com/?tab=match",
+      "chosenIconUrl": "https://fulboparejo.juanikitro.com/shortcut-96.png"
+    },
+    {
+      "name": "Cargar resultado",
+      "shortName": "Resultado",
+      "url": "https://fulboparejo.juanikitro.com/?tab=match&action=result",
+      "chosenIconUrl": "https://fulboparejo.juanikitro.com/shortcut-96.png"
+    },
+    {
+      "name": "Plantel",
+      "shortName": "Plantel",
+      "url": "https://fulboparejo.juanikitro.com/?tab=squad",
+      "chosenIconUrl": "https://fulboparejo.juanikitro.com/shortcut-96.png"
+    }
+  ],
   "generatorApp": "bubblewrap-cli",
   "webManifestUrl": "https://fulboparejo.juanikitro.com/manifest.webmanifest",
   "fallbackType": "customtabs",
@@ -33,9 +52,18 @@
   "isMetaQuest": false,
   "fullScopeUrl": "https://fulboparejo.juanikitro.com/",
   "minSdkVersion": 24,
-  "orientation": "default",
+  "orientation": "portrait",
   "fingerprints": [],
   "additionalTrustedOrigins": [],
   "retainedBundles": [],
-  "displayOverride": []
+  "displayOverride": [],
+  "shareTarget": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "share_title",
+      "text": "share_text",
+      "url": "share_url"
+    }
+  }
 }

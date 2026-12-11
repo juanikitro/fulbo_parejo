@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import './guest.css'
 import { RosterDialog } from './RosterNameEditor'
+import { useConfirm } from './ConfirmSheet'
 
 export type LoginReason = 'result' | 'share' | 'roster' | 'save'
 
@@ -74,7 +75,13 @@ export function GuestImportScreen({ state, playerCount, onImport, onDiscard, onL
   onRetry: () => void
 }) {
   const players = playerCount === 1 ? '1 jugador' : `${playerCount} jugadores`
+  const { confirm, confirmSheet } = useConfirm()
+  const discard = async () => {
+    const accepted = await confirm({ title: `¿Borrar el plantel de prueba (${players})?`, description: 'Se borra sólo de este navegador. No se puede deshacer.', confirmLabel: 'Borrar plantel de prueba', destructive: true })
+    if (accepted) onDiscard()
+  }
   return <section className="panel guest-import" aria-live="polite">
+    {confirmSheet}
     <p className="eyebrow">TU PLANTEL DE PRUEBA</p>
     {state.step === 'ask' ? <>
       <h2>¿Guardamos tu plantel de prueba?</h2>
@@ -82,7 +89,7 @@ export function GuestImportScreen({ state, playerCount, onImport, onDiscard, onL
       <div className="guest-import-actions">
         <button type="button" className="save-player" onClick={onImport}>Guardar como plantel nuevo</button>
         <button type="button" className="cancel-button" onClick={onLater}>Ahora no</button>
-        <button type="button" className="cancel-button guest-discard" onClick={() => { if (window.confirm(`¿Borrar el plantel de prueba (${players}) de este navegador?`)) onDiscard() }}>Descartar plantel de prueba</button>
+        <button type="button" className="cancel-button guest-discard" onClick={() => void discard()}>Descartar plantel de prueba</button>
       </div>
     </> : state.step === 'failed' ? <>
       <h2>No pudimos guardar tu plantel</h2>
