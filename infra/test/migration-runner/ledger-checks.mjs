@@ -150,8 +150,13 @@ try {
     return [...block[1].matchAll(/"([a-z_]+)"/g)].map((match) => match[1])
   }
   const admitted = [...contractSet('APP_TABLES'), 'player_rating_events', ...contractSet('ELO_SNAPSHOT_TABLES')].sort().join(',')
-  const migratedTables = psql("select string_agg(c.relname, ',' order by c.relname collate \"C\") from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'fulbo_parejo' and c.relkind = 'r';")
-  assert.equal(migratedTables, admitted, 'fulbo_parejo tables after all migrations differ from the backup archive contract')
+  const tablesSql = "select string_agg(c.relname, ',' order by c.relname collate \"C\") from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'fulbo_parejo' and c.relkind = 'r';"
+  assert.equal(psql(tablesSql), admitted, 'fulbo_parejo tables after all migrations differ from the backup archive contract')
+  // Negative control: the comparison itself must flag a table the contract does not list.
+  psql('create table fulbo_parejo.contract_drift_probe (id int);')
+  assert.notEqual(psql(tablesSql), admitted, 'an unlisted fulbo_parejo table was not detected')
+  psql('drop table fulbo_parejo.contract_drift_probe;')
+  assert.equal(psql(tablesSql), admitted)
   console.log('PASS: every fulbo_parejo table after all migrations is admitted by the backup archive contract')
   const current = migrate(['fingerprint'])
   const readiness = launch(['--name', owner + '-ready', '--network', 'container:' + db,

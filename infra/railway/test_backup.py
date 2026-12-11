@@ -191,6 +191,15 @@ class BackupTests(unittest.TestCase):
         self.s3.put_object.assert_called_once()
         self.s3.delete_object.assert_called_once_with(Bucket="backup-test", Key=OLD_BACKUP)
 
+    def test_elo_snapshot_without_row_security_is_not_uploaded(self):
+        self.timeline_statuses = iter((b"t\n", b"t\n"))
+        self.toc = toc(BASE + MIGRATED + MIGRATED_RLS
+                       + tuple(entry for entry in ELO_SNAPSHOT if not entry.startswith("ROW SECURITY ")))
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            self.run_backup()
+        self.s3.put_object.assert_not_called()
+        self.s3.delete_object.assert_not_called()
+
     def test_backup_and_restore_reject_same_partial_lineage_before_upload_or_retention(self):
         full = BASE + MIGRATED + MIGRATED_RLS
         timeline_only = tuple(entry for entry in full if "match_proposal_private" not in entry

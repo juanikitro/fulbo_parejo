@@ -66,6 +66,9 @@ class RestoreTests(unittest.TestCase):
                 restore.archive_plan(toc(full + tuple(entry for entry in ELO_SNAPSHOT if entry != missing)))
         with self.assertRaisesRegex(RuntimeError, "inventory"):
             restore.archive_plan(toc(BASE + ELO_SNAPSHOT))
+        without_rls = tuple(entry for entry in ELO_SNAPSHOT if not entry.startswith("ROW SECURITY "))
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            restore.archive_plan(toc(full + without_rls))
 
     def test_rejects_partial_archive_and_unrecognized_app_tables(self):
         for missing in MIGRATED:
