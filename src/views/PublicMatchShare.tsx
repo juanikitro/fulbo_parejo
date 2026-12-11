@@ -3,6 +3,7 @@ import type { ChemistryPair } from '../domain/chemistry'
 import type { GuestMatchProposal } from '../domain/matchGuests'
 import { buildPublicLineup, buildPublicReading, formatMatchHeader, type MatchDetails } from '../domain/publicMatch'
 import type { MatchProposal } from '../domain/types'
+import { formatMatchShareText } from '../lib/matchShare'
 import { publicMatchApi } from '../lib/publicMatchApi'
 import { publicMatchUrl } from '../lib/publicMatchRoute'
 import './publicMatch.css'
@@ -32,38 +33,41 @@ const expiryLabel = (expiresAt: string) => {
   return Number.isNaN(date.getTime()) ? '' : ` Vence el ${date.toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' })}.`
 }
 
-// The single share action of the match: it shares the teams image and, when the user can publish
-// the match, creates (or reuses) the public link and writes it into the share text. Without a
-// roster (guest mode) or permission it shares only the image.
-export function MatchShare({ rosterId, match, chemistryPairs, details, onShare, onMessage }: {
-  rosterId?: string
+export function PublicMatchLink({ rosterId, match, chemistryPairs, details, onMessage }: {
+  rosterId: string
   match: MatchProposal | GuestMatchProposal
   chemistryPairs: readonly ChemistryPair[]
   details: MatchDetails
-  onShare: (link?: string) => Promise<void>
   onMessage: (message: string) => void
 }) {
   const [busy, setBusy] = useState(false)
   const [link, setLink] = useState<SharedLink | null>(null)
   const lineup = buildPublicLineup(match)
   const fingerprint = JSON.stringify([lineup, details])
-  const current = link !== null && link.fingerprint === fingerprint ? link : null
+  const stale = link !== null && link.fingerprint !== fingerprint
+  const header = formatMatchHeader(details)
 
-  const share = async () => {
+  const create = async () => {
     setBusy(true)
     try {
-      let url = current?.url
-      if (rosterId && !url) {
-        try {
-          const created = await publicMatchApi.create(rosterId, details, lineup, buildPublicReading(match, chemistryPairs))
-          url = publicMatchUrl(window.location.origin, created.token)
-          setLink({ ...created, url, fingerprint })
-        } catch (error) {
-          onMessage(error instanceof Error ? `${error.message} Compartimos sólo la imagen.` : 'No se pudo crear el link: compartimos sólo la imagen.')
-        }
-      }
-      await onShare(url)
+      const created = await publicMatchApi.create(rosterId, details, lineup, buildPublicReading(match, chemistryPairs))
+      setLink({ ...created, url: publicMatchUrl(window.location.origin, created.token), fingerprint })
+    } catch (error) {
+      onMessage(error instanceof Error ? error.message : 'No se pudo crear el link del partido.')
     } finally { setBusy(false) }
+  }
+  const copy = async (url: string) => {
+    try { await navigator.clipboard.writeText(url); onMessage('Link copiado. Pegalo en el grupo.') }
+    catch { onMessage('No se pudo copiar: mantené apretado el link para copiarlo.') }
+  }
+  const share = async (url: string) => {
+    const [one, two] = lineup.teams
+    const text = formatMatchShareText(one, two, undefined, { header })
+    if (navigator.share) {
+      try { await navigator.share({ title: header || 'Partido armado', text, url }); return }
+      catch (error) { if (error instanceof DOMException && error.name === 'AbortError') return }
+    }
+    await copy(url)
   }
   const revoke = async (token: string) => {
     setBusy(true)
@@ -77,14 +81,22 @@ export function MatchShare({ rosterId, match, chemistryPairs, details, onShare, 
   }
 
   return <div className="public-link">
-    <button type="button" className="public-link-create" disabled={busy} onClick={() => void share()}>
-      <span aria-hidden="true">↗</span>{busy ? 'Preparando…' : 'Compartir'}
-    </button>
-    {current ? <>
-      <p className="public-link-note">Link del partido: <a href={current.url} target="_blank" rel="noopener noreferrer">{current.url}</a>. Cualquiera con el link ve sólo los nombres.{expiryLabel(current.expiresAt)}</p>
-      <div className="public-link-actions"><button type="button" className="public-link-revoke" disabled={busy} onClick={() => void revoke(current.token)}>Desactivar link</button></div>
-    </> : <p className="public-link-note">{rosterId
-      ? 'Comparte la imagen de los equipos con el link del partido: una página sin login que nunca muestra valoraciones.'
-      : 'Comparte la imagen de los equipos.'}</p>}
+    {!link || stale ? <>
+      <button type="button" className="public-link-create" disabled={busy} onClick={() => void create()}>
+        <span aria-hidden="true">🔗</span>{busy ? 'Creando link…' : stale ? 'Crear link nuevo' : 'Crear link del partido'}
+      </button>
+      <p className="public-link-note">{stale
+        ? 'Cambiaste equipos, cancha u horario: el link anterior muestra la versión vieja.'
+        : 'Una página sin login con los equipos, la cancha y la lectura del partido. Nunca muestra valoraciones.'}</p>
+    </> : <>
+      <label className="public-link-url">Link del partido<input readOnly value={link.url} onFocus={(event) => event.currentTarget.select()} /></label>
+      <div className="public-link-actions">
+        <button type="button" disabled={busy} onClick={() => void share(link.url)}>Compartir link ↗</button>
+        <button type="button" disabled={busy} onClick={() => void copy(link.url)}>Copiar</button>
+        <a href={link.url} target="_blank" rel="noopener noreferrer">Ver página</a>
+        <button type="button" className="public-link-revoke" disabled={busy} onClick={() => void revoke(link.token)}>Desactivar</button>
+      </div>
+      <p className="public-link-note">Cualquiera con el link ve sólo los nombres del partido.{expiryLabel(link.expiresAt)}</p>
+    </>}
   </div>
 }
