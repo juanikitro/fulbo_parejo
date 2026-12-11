@@ -79,3 +79,7 @@ export const sampleGuestPlayers = (): Player[] => demoPlayers.map((player, index
   priorSd: (player.priorSd ?? 1) * 10,
   ratingSd: round2((player.ratingSd ?? player.priorSd ?? 1) * 10),
 }))
+
+let shared: GuestRepository | null = null
+/** The one guest roster of this browser tab. */
+export const browserGuestRepository = () => shared ??= createGuestRepository()

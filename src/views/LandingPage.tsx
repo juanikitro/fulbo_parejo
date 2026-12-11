@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import './guest.css'
 
 const kickoffSteps = [
   { number: '1', title: 'Cargá el plantel', text: 'Nombre, media inicial, puesto preferido, ícono y color. Una sola vez.' },
@@ -47,11 +48,17 @@ function GoogleButton({ onLogin, compact = false }: { onLogin: () => void; compa
   return <button className={compact ? 'google-login google-login-compact' : 'google-login'} onClick={onLogin}><span aria-hidden="true">G</span>Continuar con Google <b aria-hidden="true">→</b></button>
 }
 
+function TryButton({ onTry, guestPlayers, compact = false }: { onTry: () => void; guestPlayers: number; compact?: boolean }) {
+  return <button type="button" className={compact ? 'try-guest try-guest-compact' : 'try-guest'} onClick={onTry}>
+    {guestPlayers > 0 ? 'Seguir con mi plantel de prueba' : 'Armar mi plantel sin cuenta'} <b aria-hidden="true">→</b>
+  </button>
+}
+
 function Rows({ items }: { items: { term: string; text: string }[] }) {
   return <dl className="landing-rows">{items.map((item) => <div key={item.term}><dt>{item.term}</dt><dd>{item.text}</dd></div>)}</dl>
 }
 
-export default function LandingPage({ onLogin, themeControl }: { onLogin: () => void; themeControl: ReactNode }) {
+export default function LandingPage({ onLogin, onTry, guestPlayers = 0, themeControl }: { onLogin: () => void; onTry?: () => void; guestPlayers?: number; themeControl: ReactNode }) {
   const [stickyVisible, setStickyVisible] = useState(false)
 
   useEffect(() => {
@@ -72,7 +79,9 @@ export default function LandingPage({ onLogin, themeControl }: { onLogin: () => 
         <p className="landing-kicker">PARA EL PARTIDO DE LOS AMIGOS</p>
         <h2 className="landing-headline">Se terminaron los <em>equipos desparejos</em></h2>
         <p className="landing-lead">FulboParejo arma los equipos por vos: aprende de cada resultado y reparte la cancha para que el partido salga parejo.</p>
-        <div className="landing-cta"><GoogleButton onLogin={onLogin} /><p className="landing-cta-note">Entrás con Google y listo. Tu plantel queda privado, sin instalar nada.</p></div>
+        {onTry
+          ? <div className="landing-cta"><TryButton onTry={onTry} guestPlayers={guestPlayers} /><p className="landing-cta-note">Sin cuenta ni instalación: armás equipos con tu plantel en este navegador. Entrás con Google cuando quieras guardar resultados.</p><p className="landing-account">¿Ya tenés cuenta?</p><GoogleButton onLogin={onLogin} compact /></div>
+          : <div className="landing-cta"><GoogleButton onLogin={onLogin} /><p className="landing-cta-note">Entrás con Google y listo. Tu plantel queda privado, sin instalar nada.</p></div>}
       </div>
     </section>
 
@@ -134,13 +143,14 @@ export default function LandingPage({ onLogin, themeControl }: { onLogin: () => 
       <div className="landing-wrap landing-closing-inner">
         <h3 className="landing-closing-title">El plantel te está esperando</h3>
         <p>Cargalo una vez, armá el primer partido y dejá que el resto lo aprenda la cancha.</p>
-        <GoogleButton onLogin={onLogin} />
+        {onTry ? <TryButton onTry={onTry} guestPlayers={guestPlayers} /> : <GoogleButton onLogin={onLogin} />}
         <p className="landing-cta-note">Gratis, sin instalación. Tu plantel, tus partidos y tu historial son solo tuyos.</p>
+        {onTry && <GoogleButton onLogin={onLogin} compact />}
       </div>
     </section>
 
     <footer className="landing-footer"><div className="landing-wrap"><p>FulboParejo · para el fútbol de los amigos</p></div></footer>
 
-    <div className={stickyVisible ? 'landing-sticky visible' : 'landing-sticky'}><GoogleButton onLogin={onLogin} compact /></div>
+    <div className={stickyVisible ? 'landing-sticky visible' : 'landing-sticky'}>{onTry ? <TryButton onTry={onTry} guestPlayers={guestPlayers} compact /> : <GoogleButton onLogin={onLogin} compact />}</div>
   </div>
 }

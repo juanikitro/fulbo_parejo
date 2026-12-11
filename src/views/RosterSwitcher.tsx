@@ -9,10 +9,12 @@ type RosterSwitcherProps = {
   disabled: boolean
   onSelect: (rosterId: string) => void
   onCreate?: (name: string) => Promise<void>
+  /** Replaces the create screen (guest mode asks for a login first). */
+  onCreateRequest?: () => void
   onRename?: (name: string) => Promise<void>
 }
 
-export default function RosterSwitcher({ currentId, rosters, userId, disabled, onSelect, onCreate, onRename }: RosterSwitcherProps) {
+export default function RosterSwitcher({ currentId, rosters, userId, disabled, onSelect, onCreate, onCreateRequest, onRename }: RosterSwitcherProps) {
   const titleId = useId()
   const [screen, setScreen] = useState<'switch' | 'create' | 'rename' | null>(null)
   const current = rosters.find((roster) => roster.id === currentId)
@@ -34,7 +36,7 @@ export default function RosterSwitcher({ currentId, rosters, userId, disabled, o
       <RosterList title="Mis planteles" rosters={mine} currentId={currentId} onSelect={choose} />
       <RosterList title="Compartidos conmigo" rosters={shared} currentId={currentId} onSelect={choose} />
       {(onCreate || rename) && <div className="modal-actions roster-lifecycle-actions">
-        {onCreate && <button type="button" className="save-player" onClick={() => setScreen('create')}>Crear plantel</button>}
+        {onCreate && <button type="button" className="save-player" onClick={() => { if (onCreateRequest) { close(); onCreateRequest() } else setScreen('create') }}>Crear plantel</button>}
         {rename && <button type="button" className="cancel-button" onClick={() => setScreen('rename')}>Renombrar plantel</button>}
       </div>}
     </RosterDialog>}
