@@ -22,11 +22,11 @@ Source of truth for each item: `docs/mobile-first.md`, section "Improvement back
 |----|-------|-------|--------|--------|
 | T1 | S1, S2, S4 | delegated writer (parallel with T2) | done | 45ca39a |
 | T2 | S3 | delegated writer (parallel with T1) | done | 23e8798 |
-| T3 | S5 | delegated writer (parallel with T4; owns App.tsx) | in progress | |
-| T4 | S6 | delegated writer (parallel with T3; views only, parent wires App.tsx) | in progress | |
-| T5 | S7 | delegated writer | pending | |
-| T6 | S8 | delegated writer | pending | |
-| T7 | S9 | coordinator inline | pending | |
+| T3 | S5 | delegated writer (parallel with T4; owns App.tsx) | done | c5d6477 |
+| T4 | S6 | delegated writer (parallel with T3; views only, parent wires App.tsx) | done | 6983c55, c5d6477 |
+| T5 | S7 | delegated writer | done | 8301fe1 |
+| T6 | S8 | delegated writer | done | 99a8134 |
+| T7 | S9 | coordinator inline | in progress | |
 
 ## Log
 
@@ -34,3 +34,7 @@ Source of truth for each item: `docs/mobile-first.md`, section "Improvement back
 - L2: route evidence. Writers delegated for context (22 items, `src/App.tsx` 1236 lines) and parallelism where edit surfaces are disjoint (T1 owns `App.tsx`; T2 owns `public/sw.js` and new offline files). Baseline: 53 files / 278 tests passing on `origin/main` be79d69.
 - L3: T2 review fix by parent: `sw.js` no longer caches the HTML fallback Caddy returns for a missing `/assets/*` file (test added). Risk T2: item 5 (service worker intercepts navigations).
 - L4: P0 browser smoke (Orca, demo mode, 390x844 mobile): tab switch + back returns to previous tab; edit sheet closes on back (state restored); touch swipe of 250 px on `.sheet-grab` dismisses; archive shows "Juani archivado. Deshacer" and undo restores (12→8→9 cards). One Orca trusted click did not register once and was not reproducible afterwards. Note: the repo tests run in `environment: 'node'` (no jsdom); writers test pure logic plus thin React bindings.
+- L5: P1 browser smoke: partial row swipe snaps to -88 px showing "Archivar"; pull from top shows "Soltá para actualizar" and refreshes; shared WhatsApp list `?share_text=` selected Juani, Santi, Lucho, excluded "Pato no voy", reported "Sin coincidencia: Pedro"; "Compartir imagen" downloaded `equipos.png` (rendered both teams and gap 0.20).
+- L6: P2 browser smoke: re-tap active tab scrolled 406→0 without a history entry; chip long-press opened the half-height preview (274 px) without toggling selection; viewport has `interactive-widget=resizes-content`; no horizontal overflow at 320 and 1280 px; clean console on fresh load.
+- L7: independent verifier (feature end, items 3 and 5): S1, S2, S4, S5, S6, S8 met; S3, S7 partial due to two blockers, both fixed by parent: (B1) `Dockerfile.web` build stage lacked `android/twa-manifest.json` that `manifest.test.ts` imports, so `npm test` inside the Railway build would fail — added the COPY and confirmed with `docker build --target build` (exit 0); (B2) `sw.js` stored any navigation response as the shell — now only `text/html`, not redirected; regression test RED on the previous `sw.js`, GREEN now (fake cache keys normalized like the real Cache API). Non-blocking, accepted: single-slot undo toast, archived player stays selected until the save returns, fixed cache name.
+- L8: parent fixes found in the browser: wrapped pitch share buttons lost the base button style (selector added); the callup fade animation made `.callup` a stacking context that let the result panel cover the docked CTA (pre-existing on main; `.match-flow > .callup` lifted with `z-index: 3`). Manifest `screenshots` added from real 390x844 captures with a test that the files exist. Suite: 75 files / 418 tests; build OK.

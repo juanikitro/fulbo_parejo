@@ -21,22 +21,24 @@ Every change to the UI must keep these rules. Reviewers can reject a change that
 
 The visual layer that implements most of rules 1–5 and 8 is described in [plans/2026-12-10-premium-mobile-ui.md](plans/2026-12-10-premium-mobile-ui.md).
 
-## Current state (audit, 11 December 2026)
+## Current state (11 December 2026)
 
-What already works:
+The whole backlog below was implemented on branch `codex/mobile-first-ux` (P0, then P1, then P2). Push notifications stay out of scope until roadmap item 4 has a backend.
 
-- Touch-first visual layer: 44 px chips, docked primary action, bottom sheets, safe areas, reduced motion, standalone metas (`src/app.css`).
-- `navigator.share` with clipboard fallback for the match summary (`src/App.tsx`).
-- Install guidance and `beforeinstallprompt` handling (`src/lib/pwaInstall.ts`, `src/views/InstallPrompt.tsx`).
-- Back-gesture navigation, swipe-down sheets, branded confirmation sheet with undo toast, numeric keyboards and goal steppers (backlog items 1, 2, 3 and 5; see [plans/2026-12-11-mobile-p0-navigation.md](plans/2026-12-11-mobile-p0-navigation.md)).
+| Priority | Items | How it works |
+|----------|-------|--------------|
+| P0 | 1, 2, 3, 5 | [plans/2026-12-11-mobile-p0-navigation.md](plans/2026-12-11-mobile-p0-navigation.md) |
+| P0 | 4 (offline shell, no roster data cached) | [plans/2026-12-11-mobile-p0-offline.md](plans/2026-12-11-mobile-p0-offline.md) |
+| P1 | 6, 7, 10, 11, 12 | [plans/2026-12-11-mobile-p1-gestures.md](plans/2026-12-11-mobile-p1-gestures.md) |
+| P1 | 8, 9 | [plans/2026-12-11-mobile-p1-lists.md](plans/2026-12-11-mobile-p1-lists.md) |
+| P1 | 13, 14, 15 | [plans/2026-12-11-mobile-p1-launch-intents.md](plans/2026-12-11-mobile-p1-launch-intents.md) |
+| P2 | 16-22 (badge only, no push) | [plans/2026-12-11-mobile-p2-polish.md](plans/2026-12-11-mobile-p2-polish.md) |
 
-Gaps found in the code:
+Still open:
 
-| Gap | Evidence | Impact |
-|-----|----------|--------|
-| The service worker only installs. | `public/sw.js` | No offline shell; the TWA shows a browser error page without network. |
-| No app shortcuts, screenshots or dark theme colour. | `public/manifest.webmanifest`, `android/twa-manifest.json` (`shortcuts: []`, `themeColorDark` equals light). | Poorer install sheet, no long-press shortcuts, light status bar in dark mode. |
-| No haptics, wake lock, badging or notifications. | No usage in `src/`. | The app feels like a web page, not an app. |
+- **Physical device pass.** Gestures were checked in Orca's browser with a mobile viewport and synthetic touch events; vibration, the native share sheet, the contact picker and wake lock need a real Android phone.
+- **Play app rebuild.** Shortcuts, share target, dark colours and portrait orientation in `android/twa-manifest.json` reach the installed Play app only after a TWA regenerate, version bump and upload (see [play-store.md](play-store.md)). The web app gets them on deploy.
+- **Offline data.** Offline is shell-only by design: no roster data is stored on the device (shared phones, account deletion).
 
 ## Improvement backlog
 
@@ -47,7 +49,7 @@ Ordered by value for the effort. Nothing here is scheduled; it is the reference 
 1. **Back-gesture navigation.** Push a history entry per tab and per open sheet; `popstate` closes the top sheet or returns to the previous tab. Required for a TWA that behaves well on Android.
 2. **Swipe down to dismiss sheets** from the grab handle and the sheet header, with velocity threshold and rubber-band. Keep the close button.
 3. **Branded confirmation and undo.** Replace `window.confirm` with a bottom-sheet confirmation for irreversible actions (delete match, transfer ownership) and an **undo toast** for reversible ones (archive player, remove from callup).
-4. **Offline shell.** Cache the built app shell and fonts in `sw.js`, show an offline banner, keep the last loaded roster readable. Writes stay online-only.
+4. **Offline shell.** Cache the built app shell and fonts in `sw.js`, show an offline banner, no roster data cached (privacy and account deletion). Writes stay online-only.
 5. **Correct keyboards.** `inputMode="numeric"` on goals and goal difference, `enterKeyHint` on forms, and a `+ / −` stepper for goals so the keyboard is rarely needed.
 
 ### P1: mobile gestures and capabilities

@@ -39,5 +39,9 @@
       "icons": [{ "src": "/shortcut-96.png", "sizes": "96x96", "type": "image/png" }]
     }
   ],
-  "share_target": { "action": "/", "method": "GET", "params": { "title": "share_title", "text": "share_text", "url": "share_url" } }
+  "share_target": { "action": "/", "method": "GET", "params": { "title": "share_title", "text": "share_text", "url": "share_url" } },
+  "screenshots": [
+    { "src": "/screenshots/callup.png", "sizes": "390x844", "type": "image/png", "form_factor": "narrow", "label": "Elegí quiénes vinieron al partido" },
+    { "src": "/screenshots/teams.png", "sizes": "390x844", "type": "image/png", "form_factor": "narrow", "label": "Equipos parejos armados al instante" }
+  ]
 }

@@ -60,7 +60,9 @@ async function networkFirstShell(request) {
   try {
     const response = await fetch(request)
     // The server answers every SPA route with index.html, so keep the freshest copy as the shell.
-    if (response.ok && response.type === 'basic') await cache.put('/index.html', response.clone())
+    // Only an HTML page may become the shell: opening /manifest.webmanifest or an icon in a tab must not replace it.
+    const isHtml = (response.headers.get('content-type') || '').includes('text/html')
+    if (response.ok && response.type === 'basic' && !response.redirected && isHtml) await cache.put('/index.html', response.clone())
     return response
   } catch (error) {
     const shell = (await cache.match('/index.html')) || (await cache.match('/'))

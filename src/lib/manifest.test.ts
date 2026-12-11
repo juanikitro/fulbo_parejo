@@ -54,7 +54,19 @@ it('declares the install metadata Play and launchers read', () => {
     display_override: ['standalone'],
     launch_handler: { client_mode: 'navigate-existing' },
   })
-  expect(manifest).not.toHaveProperty('screenshots')
+})
+
+const screenshotFiles = Object.keys(import.meta.glob('../../public/screenshots/*.png', { query: '?url' }))
+
+it('ships narrow screenshots for the richer install sheet, each on disk', () => {
+  const shots = manifest.screenshots as { src: string; sizes: string; form_factor: string; label: string }[]
+  expect(shots.length).toBeGreaterThanOrEqual(2)
+  for (const shot of shots) {
+    expect(shot).toMatchObject({ type: 'image/png', form_factor: 'narrow' })
+    expect(shot.sizes).toMatch(/^\d+x\d+$/)
+    expect(shot.label.length).toBeGreaterThan(0)
+    expect(screenshotFiles).toContain(`../../public${shot.src}`)
+  }
 })
 
 it('declares light and dark theme colours and a keyboard-resizing viewport', () => {

@@ -7,7 +7,7 @@ const ORIGIN = 'https://fulbo.example'
 type Listener = (event: any) => void
 class FakeCache {
   store = new Map<string, FakeResponse>()
-  async put(key: any, res: FakeResponse) { this.store.set(typeof key === 'string' ? key : key.url, res) }
+  async put(key: any, res: FakeResponse) { this.store.set(new URL(typeof key === 'string' ? key : key.url, ORIGIN).href, res) }
   async match(key: any) { return this.store.get(new URL(typeof key === 'string' ? key : key.url, ORIGIN).href) ?? this.store.get(typeof key === 'string' ? key : key.url) }
   async add(key: string) { this.store.set(new URL(key, ORIGIN).href, await network(key)) }
   async addAll(keys: string[]) { for (const key of keys) await this.add(key) }
@@ -32,7 +32,9 @@ async function network(input: any): Promise<FakeResponse> {
   fetched.push(url)
   if (!online) throw new TypeError('offline')
   if (url.includes('/assets/missing')) return new FakeResponse('<!doctype html>', 200, 'text/html; charset=utf-8')
-  return new FakeResponse(`net:${url}`)
+  const path = new URL(url).pathname
+  const isPage = path === '/' || path.endsWith('.html') || !path.split('/').pop()!.includes('.')
+  return new FakeResponse(`net:${url}`, 200, isPage ? 'text/html; charset=utf-8' : path.endsWith('.png') ? 'image/png' : 'application/javascript')
 }
 
 beforeEach(() => {
@@ -99,6 +101,14 @@ it('does not cache the HTML fallback the server returns for a missing asset', as
   await request('/assets/missing-old.js')
   const keys = [...caches.values()].flatMap((cache) => [...cache.store.keys()])
   expect(keys).not.toContain(`${ORIGIN}/assets/missing-old.js`)
+})
+
+it('keeps the HTML shell when a non-HTML file is opened as a page', async () => {
+  await run('install')
+  await request('/pwa-icon-512.png', { mode: 'navigate' })
+  online = false
+  const result = await request('/partido', { mode: 'navigate' })
+  expect(result.response.contentType).toContain('text/html')
 })
 
 it('falls back to the cached app shell when a navigation fails offline', async () => {
