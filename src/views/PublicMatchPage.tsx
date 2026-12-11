@@ -122,6 +122,13 @@ export default function PublicMatchPage({ token }: { token: string }) {
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
+    // Also in partido.html; set here too in case the SPA shell served index.html.
+    let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]')
+    if (!robots) { robots = document.createElement('meta'); robots.name = 'robots'; document.head.append(robots) }
+    robots.content = 'noindex, nofollow'
+  }, [])
+
+  useEffect(() => {
     if (!token) return
     let live = true
     setState({ status: 'loading' })

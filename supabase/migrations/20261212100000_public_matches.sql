@@ -130,7 +130,7 @@ create function fulbo_parejo.create_public_match(
   p_reading jsonb
 )
 returns table (token text, expires_at timestamptz)
-language plpgsql volatile security definer set search_path = fulbo_parejo as $$
+language plpgsql volatile security definer set search_path = fulbo_parejo, pg_temp as $$
 declare
   v_token text := encode(extensions.gen_random_bytes(16), 'hex');
   v_venue text := nullif(btrim(coalesce(p_venue, '')), '');
@@ -168,7 +168,7 @@ grant execute on function fulbo_parejo.create_public_match(uuid, text, date, tim
 -- Managers of the link's roster deactivate it. Unknown tokens and foreign rosters look the same.
 create function fulbo_parejo.revoke_public_match(p_token text)
 returns boolean
-language plpgsql volatile security definer set search_path = fulbo_parejo as $$
+language plpgsql volatile security definer set search_path = fulbo_parejo, pg_temp as $$
 declare
   v_id uuid;
 begin
@@ -186,7 +186,7 @@ grant execute on function fulbo_parejo.revoke_public_match(text) to authenticate
 -- The only read path, open to anonymous visitors: an allow-listed projection, never the row.
 create function fulbo_parejo.get_public_match(p_token text)
 returns jsonb
-language sql stable security definer set search_path = fulbo_parejo as $$
+language sql stable security definer set search_path = fulbo_parejo, pg_temp as $$
   select jsonb_build_object(
     'venue', pm.venue,
     'kickoffDate', pm.kickoff_date,
