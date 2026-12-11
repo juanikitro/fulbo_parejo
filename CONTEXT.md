@@ -94,7 +94,19 @@ _Avoid_: Formación arrastrable, táctica configurable
 
 **Resumen para WhatsApp**:
 Exportación mobile del armado confirmado que combina un texto con los dos Equipos y una imagen del Layout de cancha para compartir mediante la hoja nativa del dispositivo.
-_Avoid_: Copiar sólo nombres, enlace público al partido
+_Avoid_: Copiar sólo nombres
+
+**Link del partido**:
+Página pública de sólo lectura, sin login, con un armado congelado: nombres, identidad visual y posiciones de los dos Equipos, la Lectura de la cancha y la invitación a armar el partido de otro grupo. Nunca muestra valoraciones, el nombre del Plantel ni datos de Cuentas. Vence y se puede desactivar.
+_Avoid_: Plantel público, perfil público
+
+**Lectura de la cancha**:
+Resumen vendedor del armado en el Link del partido: veredicto de paridad, pronóstico, duelos clave e identidad de cada Equipo. Se deriva de la propuesta, las posiciones y la química sin publicar ningún número.
+_Avoid_: Explicación del matchmaking, ranking
+
+**Cancha y horario**:
+Datos opcionales del Partido que se organiza (cancha, día y hora) que encabezan la imagen, el texto compartido y el Link del partido, como "El Globito · 21hs · Jueves 17/12".
+_Avoid_: Reserva, agenda
 
 **Exportación JSON**:
 Descarga manual del Plantel, Jugadores, Partidos, Resultados y valoraciones en un formato versionado. Es una copia de respaldo y no la fuente principal de persistencia.
