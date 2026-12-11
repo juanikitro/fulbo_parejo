@@ -1,4 +1,6 @@
 // Pairwise "who plays better?" assessment: adaptive binary-insertion sort driven by human answers.
+import { isGoalkeeper, type Player } from './types'
+
 export type ComparisonAnswer = 'candidate' | 'opponent' | 'tie'
 export type Comparison = { candidate: string; opponent: string }
 
@@ -84,7 +86,9 @@ export function assessmentOrder(state: AssessmentState): string[][] {
 const round2 = (value: number) => Math.round(value * 100) / 100
 
 // Maps the order onto the group's own rating ladder so the roster keeps its scale and mean.
-export function ladderTargets(groups: readonly (readonly string[])[], currentRatings: ReadonlyMap<string, number>): Map<string, number> {
+// With a scale, every target is kept inside [0, scale]: the server rejects any assessed rating outside it,
+// and a learned rating can drift past the scale.
+export function ladderTargets(groups: readonly (readonly string[])[], currentRatings: ReadonlyMap<string, number>, scale?: number): Map<string, number> {
   const ids = groups.flat()
   const ladder = ids.map((id) => currentRatings.get(id) ?? 0).sort((a, b) => b - a)
   const targets = new Map<string, number>()
@@ -92,10 +96,64 @@ export function ladderTargets(groups: readonly (readonly string[])[], currentRat
   for (const group of groups) {
     const values = ladder.slice(slot, slot + group.length)
     const mean = values.reduce((sum, value) => sum + value, 0) / group.length
-    for (const id of group) targets.set(id, round2(mean))
+    const target = scale === undefined ? mean : Math.min(scale, Math.max(0, mean))
+    for (const id of group) targets.set(id, round2(target))
     slot += group.length
   }
   return targets
+}
+
+// ---------- Segments: goalkeepers are only ranked against each other, after the field players ----------
+
+/** Field players first, then goalkeepers (by preferred position; secondary keepers stay with the field). */
+export function assessmentSegments(players: readonly Pick<Player, 'id' | 'preferredPosition'>[]): string[][] {
+  const field = players.filter(({ preferredPosition }) => !isGoalkeeper(preferredPosition)).map(({ id }) => id)
+  const keepers = players.filter(({ preferredPosition }) => isGoalkeeper(preferredPosition)).map(({ id }) => id)
+  return [field, keepers]
+}
+
+/** Independent assessments answered one after another; each segment has its own order and rating ladder. */
+export type SegmentedAssessment = { segments: readonly AssessmentState[] }
+export type SegmentedComparison = Comparison & { segment: number }
+
+export const startSegmentedAssessment = (groups: readonly (readonly string[])[]): SegmentedAssessment =>
+  ({ segments: groups.filter((group) => group.length > 0).map(startAssessment) })
+
+const activeSegment = (state: SegmentedAssessment) => state.segments.findIndex((segment) => nextComparison(segment) !== null)
+
+const replaceSegment = (state: SegmentedAssessment, index: number, segment: AssessmentState): SegmentedAssessment =>
+  ({ segments: state.segments.map((current, position) => position === index ? segment : current) })
+
+export function nextSegmentedComparison(state: SegmentedAssessment): SegmentedComparison | null {
+  const index = activeSegment(state)
+  const comparison = index < 0 ? null : nextComparison(state.segments[index])
+  return comparison && { ...comparison, segment: index }
+}
+
+export function answerSegmented(state: SegmentedAssessment, answer: ComparisonAnswer): SegmentedAssessment {
+  const index = activeSegment(state)
+  return index < 0 ? state : replaceSegment(state, index, answerComparison(state.segments[index], answer))
+}
+
+// Segments are answered in order, so the last one with answers holds the most recent answer.
+export function undoSegmented(state: SegmentedAssessment): SegmentedAssessment {
+  let index = state.segments.length - 1
+  while (index >= 0 && state.segments[index].answers.length === 0) index -= 1
+  return index < 0 ? state : replaceSegment(state, index, undoComparison(state.segments[index]))
+}
+
+export const segmentedAnswerCount = (state: SegmentedAssessment) =>
+  state.segments.reduce((sum, segment) => sum + segment.answers.length, 0)
+
+export function segmentedProgress(state: SegmentedAssessment) {
+  return state.segments.map(assessmentProgress).reduce((sum, progress) =>
+    ({ done: sum.done + progress.done, estimatedTotal: sum.estimatedTotal + progress.estimatedTotal }), { done: 0, estimatedTotal: 0 })
+}
+
+export const segmentedOrder = (state: SegmentedAssessment): string[][][] => state.segments.map(assessmentOrder)
+
+export function segmentedTargets(state: SegmentedAssessment, currentRatings: ReadonlyMap<string, number>, scale?: number): Map<string, number> {
+  return new Map(segmentedOrder(state).flatMap((groups) => [...ladderTargets(groups, currentRatings, scale)]))
 }
 
 export function previewAssessment(mean: number, sd: number, target: number, noiseSd: number) {

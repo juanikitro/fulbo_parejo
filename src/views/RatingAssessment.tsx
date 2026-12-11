@@ -3,11 +3,11 @@ import { RATING_SCALE } from '../domain/elo'
 import { useSheet } from '../lib/sheetGestures'
 import { assessmentSd, defaultPriorSd } from '../domain/initialRating'
 import {
-  answerComparison, assessmentOrder, assessmentProgress, ladderTargets, nextComparison, previewAssessment, startAssessment, undoComparison,
-  type AssessmentState, type ComparisonAnswer,
+  answerSegmented, assessmentSegments, nextSegmentedComparison, previewAssessment, segmentedAnswerCount, segmentedOrder, segmentedProgress,
+  segmentedTargets, startSegmentedAssessment, undoSegmented, type ComparisonAnswer, type SegmentedAssessment,
 } from '../domain/ratingAssessment'
 import { positionLabel } from '../data/catalog'
-import type { Player } from '../domain/types'
+import { isGoalkeeper, type Player } from '../domain/types'
 
 type RatingAssessmentProps = {
   players: Player[]
@@ -30,11 +30,14 @@ function ComparisonCard({ player, shortcut, onPick }: { player: Player; shortcut
 }
 
 export default function RatingAssessment({ players, onClose, onApply }: RatingAssessmentProps) {
-  const ranked = useMemo(() => [...players].sort((a, b) => b.learnedRating - a.learnedRating || a.name.localeCompare(b.name, 'es-AR')), [players])
+  // Goalkeepers go last: they are ranked only against each other, after the field players.
+  const ranked = useMemo(() => [...players].sort((a, b) => Number(isGoalkeeper(a.preferredPosition)) - Number(isGoalkeeper(b.preferredPosition))
+    || b.learnedRating - a.learnedRating || a.name.localeCompare(b.name, 'es-AR')), [players])
+  const hasKeepers = ranked.some(({ preferredPosition }) => isGoalkeeper(preferredPosition))
   const scale = RATING_SCALE
   const [step, setStep] = useState<Step>('select')
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set(ranked.map(({ id }) => id)))
-  const [state, setState] = useState<AssessmentState | null>(null)
+  const [state, setState] = useState<SegmentedAssessment | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
@@ -59,38 +62,41 @@ export default function RatingAssessment({ players, onClose, onApply }: RatingAs
     return next
   })
   const start = () => {
-    setState(startAssessment(ranked.filter(({ id }) => selected.has(id)).map(({ id }) => id)))
+    setState(startSegmentedAssessment(assessmentSegments(ranked.filter(({ id }) => selected.has(id)))))
     setError(null)
     setStep('compare')
   }
   const answer = (value: ComparisonAnswer) => {
     if (!state) return
-    const next = answerComparison(state, value)
+    const next = answerSegmented(state, value)
     setState(next)
-    if (!nextComparison(next)) setStep('review')
+    if (!nextSegmentedComparison(next)) setStep('review')
   }
   const undo = () => {
     if (!state) return
-    if (state.answers.length === 0) { setStep('select'); return }
-    setState(undoComparison(state))
+    if (segmentedAnswerCount(state) === 0) { setStep('select'); return }
+    setState(undoSegmented(state))
     setStep('compare')
   }
 
-  const comparison = state && step === 'compare' ? nextComparison(state) : null
+  const comparison = state && step === 'compare' ? nextSegmentedComparison(state) : null
   const candidate = comparison && byId.get(comparison.candidate)
   const opponent = comparison && byId.get(comparison.opponent)
-  const progress = state ? assessmentProgress(state) : null
+  const comparingKeepers = Boolean(candidate && isGoalkeeper(candidate.preferredPosition))
+  const progress = state ? segmentedProgress(state) : null
 
   const proposals = useMemo(() => {
     if (!state || step !== 'review') return null
-    const groups = assessmentOrder(state)
-    const targets = ladderTargets(groups, new Map(ranked.map((player) => [player.id, player.learnedRating])))
-    const rows = groups.flatMap((group, rank) => group.map((id) => {
-      const player = byId.get(id)!
-      const preview = previewAssessment(player.learnedRating, player.ratingSd ?? player.priorSd ?? defaultPriorSd(scale), targets.get(id)!, assessmentSd(scale))
-      return { player, rank: rank + 1, tied: group.length > 1, preview, delta: Math.round((preview.mean - player.learnedRating) * 100) / 100 }
-    }))
-    return { rows, targets }
+    const targets = segmentedTargets(state, new Map(ranked.map((player) => [player.id, player.learnedRating])), scale)
+    const sections = segmentedOrder(state).map((groups) => {
+      const rows = groups.flatMap((group, rank) => group.map((id) => {
+        const player = byId.get(id)!
+        const preview = previewAssessment(player.learnedRating, player.ratingSd ?? player.priorSd ?? defaultPriorSd(scale), targets.get(id)!, assessmentSd(scale))
+        return { player, rank: rank + 1, tied: group.length > 1, preview, delta: Math.round((preview.mean - player.learnedRating) * 100) / 100 }
+      }))
+      return { keepers: isGoalkeeper(rows[0]?.player.preferredPosition), rows }
+    })
+    return { sections, targets }
   }, [state, step, ranked, byId, scale])
 
   const apply = async () => {
@@ -135,6 +141,7 @@ export default function RatingAssessment({ players, onClose, onApply }: RatingAs
             <strong>{player.name}</strong>
           </label>)}
         </fieldset>
+        {hasKeepers && <p className="muted assessment-note">🧤 Los arqueros se comparan solo entre ellos, al final.</p>}
         {selected.size < MIN_PLAYERS && <p className="muted" role="status">Elegí al menos {MIN_PLAYERS} jugadores.</p>}
         <div className="modal-actions"><button type="button" className="cancel-button" onClick={onClose}>Cancelar</button><button type="button" className="save-player" disabled={selected.size < MIN_PLAYERS} onClick={start}>Empezar a comparar</button></div>
       </>}
@@ -144,26 +151,30 @@ export default function RatingAssessment({ players, onClose, onApply }: RatingAs
           <div role="progressbar" aria-label="Avance de las comparaciones" aria-valuemin={0} aria-valuemax={progress.estimatedTotal} aria-valuenow={progress.done}><i style={{ width: `${Math.min(100, (progress.done / progress.estimatedTotal) * 100)}%` }} /></div>
           <small aria-live="polite">Comparación {progress.done + 1} de ~{progress.estimatedTotal}</small>
         </div>
+        {comparingKeepers && <p className="assessment-segment-label">🧤 Arqueros · solo entre ellos</p>}
         <div className="assessment-versus" role="group" aria-label="Elegí quién juega mejor">
           <ComparisonCard player={candidate} shortcut="←" onPick={() => answer('candidate')} />
           <button type="button" className="assessment-tie" onClick={() => answer('tie')}>Parejos <kbd aria-hidden="true">↓</kbd></button>
           <ComparisonCard player={opponent} shortcut="→" onPick={() => answer('opponent')} />
         </div>
         <p className="muted assessment-hint">Las medias se ocultan a propósito para que decidas sin sesgo. Atajos: ← izquierda, → derecha, ↓ parejos.</p>
-        <div className="modal-actions"><button type="button" className="cancel-button" onClick={undo}>{state!.answers.length === 0 ? '← Volver' : 'Deshacer'}</button></div>
+        <div className="modal-actions"><button type="button" className="cancel-button" onClick={undo}>{segmentedAnswerCount(state!) === 0 ? '← Volver' : 'Deshacer'}</button></div>
       </>}
 
       {step === 'review' && proposals && <>
         <p className="muted">Así quedaría cada media. El reajuste pesa más en quienes todavía tienen mucha incertidumbre.</p>
-        <ol className="assessment-review">
-          {proposals.rows.map(({ player, rank, tied, preview, delta }) => <li key={player.id}>
-            <b>{rank}º{tied ? ' =' : ''}</b>
-            <span className="player-icon" style={{ backgroundColor: player.color }} aria-hidden="true">{player.icon}</span>
-            <strong>{player.name}</strong>
-            <span className="assessment-change">{fmt(player.learnedRating)} → {fmt(preview.mean)}</span>
-            <small className={`rating-offset ${delta > 0 ? 'positive-offset' : delta < 0 ? 'negative-offset' : ''}`}>{signed(delta)}</small>
-          </li>)}
-        </ol>
+        {proposals.sections.map(({ keepers, rows }) => <section key={keepers ? 'keepers' : 'field'} className="assessment-review-section">
+          {proposals.sections.length > 1 && <h3 className="assessment-segment-label">{keepers ? '🧤 Arqueros' : 'Jugadores de campo'}</h3>}
+          <ol className="assessment-review">
+            {rows.map(({ player, rank, tied, preview, delta }) => <li key={player.id}>
+              <b>{rank}º{tied ? ' =' : ''}</b>
+              <span className="player-icon" style={{ backgroundColor: player.color }} aria-hidden="true">{player.icon}</span>
+              <strong>{player.name}</strong>
+              <span className="assessment-change">{fmt(player.learnedRating)} → {fmt(preview.mean)}</span>
+              <small className={`rating-offset ${delta > 0 ? 'positive-offset' : delta < 0 ? 'negative-offset' : ''}`}>{signed(delta)}</small>
+            </li>)}
+          </ol>
+        </section>)}
         {error && <p className="detail-error" role="alert">{error}</p>}
         <div className="modal-actions"><button type="button" className="cancel-button" disabled={saving} onClick={undo}>Volver</button><button type="button" className="save-player" disabled={saving} onClick={() => void apply()}>{saving ? 'Aplicando…' : 'Aplicar reajuste ✓'}</button></div>
       </>}
