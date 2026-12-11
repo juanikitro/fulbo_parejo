@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assessmentSd, certaintyLabel, defaultPriorSd, parseInitialRating, priorFromAnchors, priorFromNumber, priorFromVotes, requestedBaseRating, resolvePrior } from './initialRating'
+import { assessmentSd, certaintyLabel, certaintyLevel, defaultPriorSd, parseInitialRating, priorFromAnchors, priorFromNumber, priorFromVotes, requestedBaseRating, resolvePrior } from './initialRating'
 
 it('validates the stored base scale without treating an empty draft as zero', () => {
   expect(parseInitialRating('')).toBeNull()
@@ -67,5 +67,13 @@ describe('priors', () => {
     expect(resolvePrior({ ...base, mode: 'compare' }, 50, 100)).toEqual({ mean: 50, sd: 10 })
     expect(resolvePrior({ ...base, mode: 'compare', above: 70, below: 60 }, 50, 100)).toBeNull()
     expect(resolvePrior({ ...base, mode: 'votes', votes: [70] }, 50, 100)?.mean).toBe(60)
+  })
+})
+
+describe('certaintyLevel', () => {
+  it('maps the certainty label to a level', () => {
+    expect(certaintyLevel(10, 100)).toBe('low')
+    expect(certaintyLevel(6, 100)).toBe('mid')
+    expect(certaintyLevel(2, 100)).toBe('high')
   })
 })

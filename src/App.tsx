@@ -12,7 +12,7 @@ import { describeMatchProposal } from './domain/matchmakingExplanation'
 import { noTeamAssignments, swapDraftPlayers, TeamAssignmentError, type DraftTeam, type TeamAssignments } from './domain/teamAssignments'
 import { TeamAssignmentControls } from './views/TeamAssignmentControls'
 import HistorySubstitutions from './views/HistorySubstitutions'
-import { certaintyLabel, priorHint, resolvePrior, type PriorConfidence, type PriorMode } from './domain/initialRating'
+import { certaintyLabel, certaintyLevel, priorHint, resolvePrior, type PriorConfidence, type PriorMode } from './domain/initialRating'
 import { isGoalkeeper, operationalRating, type MatchProposal, type Player, type Position, type Team } from './domain/types'
 import type { ProposalPlayer } from './domain/matchProposalContract'
 import { playerColors, playerIcons } from './data/catalog'
@@ -158,8 +158,8 @@ function InitialRatingSection({ draft, players, scale, rosterMean, onChange }: {
     </>}
     <div className="prior-result" role="status" aria-live="polite">
       {prior && !inconsistent
-        ? <><strong>Arranca en {decimal(prior.mean)} ± {decimal(prior.sd)}</strong><span className={`certainty-badge certainty-${certaintyLabel(prior.sd, scale) === 'Confiable' ? 'high' : certaintyLabel(prior.sd, scale) === 'Ajustando' ? 'mid' : 'low'}`}>{certaintyLabel(prior.sd, scale)}</span><small>{priorHint(prior.sd, scale)}</small></>
-        : <small>{draft.priorMode === 'number' ? 'Ingresá una media entre 0 y 100.' : 'Completá los datos para ver con qué media arranca.'}</small>}
+        ? <><span className="prior-result-label">Arranca en </span><strong className="prior-result-value">{decimal(prior.mean)}<span> ± {decimal(prior.sd)}</span></strong><span className={`certainty certainty-${certaintyLevel(prior.sd, scale)}`}><i aria-hidden="true" />{certaintyLabel(prior.sd, scale)}</span><small>{priorHint(prior.sd, scale)}</small></>
+        : <small>{draft.priorMode === 'number' ? `Ingresá una media entre 0 y ${scale}.` : 'Completá los datos para ver con qué media arranca.'}</small>}
     </div>
   </fieldset>
 }

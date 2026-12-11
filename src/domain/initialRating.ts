@@ -49,6 +49,11 @@ export const certaintyLabel = (sd: number, scale: number) => {
   return ratio > 0.08 ? 'Recién llegado' : ratio > 0.05 ? 'Ajustando' : 'Confiable'
 }
 
+export const certaintyLevel = (sd: number, scale: number): 'high' | 'mid' | 'low' => {
+  const label = certaintyLabel(sd, scale)
+  return label === 'Confiable' ? 'high' : label === 'Ajustando' ? 'mid' : 'low'
+}
+
 export type PriorMode = 'number' | 'compare' | 'votes'
 export type PriorInput = {
   mode: PriorMode
