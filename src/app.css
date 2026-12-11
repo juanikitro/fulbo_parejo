@@ -168,6 +168,8 @@ b, strong, small, .team-card h2, .player-card b { font-variant-numeric: tabular-
   content: ''; display: block; width: 19px; height: 19px; background: currentColor;
   -webkit-mask: var(--fp-icon) center / contain no-repeat; mask: var(--fp-icon) center / contain no-repeat;
 }
+/* Flex, not grid: the hidden glyph text node would otherwise open a second grid row and push the icon up. */
+.header-actions > :is(.invite-button, .system-help-button:not(.install-app-button)) { display: flex; align-items: center; justify-content: center; }
 .invite-button { --fp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2'/%3E%3Ccircle cx='9' cy='7' r='4'/%3E%3Cpath d='M19 8v6M22 11h-6'/%3E%3C/svg%3E"); }
 .system-help-button:not(.install-app-button) { --fp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9.5'/%3E%3Cpath d='M9.2 9.2a2.9 2.9 0 0 1 5.6 1c0 1.9-2.8 2.6-2.8 4.3'/%3E%3Cpath d='M12 17.6h.01'/%3E%3C/svg%3E"); }
 
@@ -226,7 +228,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .callup-actions { display: flex; align-items: center; gap: 8px; }
 .make-teams-button { min-height: 48px; padding-inline: 18px; white-space: nowrap; font-size: 15px; }
 .custom-mode-toggle {
-  display: grid; width: 48px; height: 48px; place-items: center; flex: 0 0 auto; padding: 0; font-size: 0;
+  display: flex; width: 48px; height: 48px; align-items: center; justify-content: center; flex: 0 0 auto; padding: 0; font-size: 0;
   border: 1px solid var(--fp-line); border-radius: var(--fp-r-md); background: var(--fp-surface); color: var(--fp-ink-2);
   box-shadow: var(--fp-shadow-sm); transition: background-color var(--fp-fast), color var(--fp-fast), transform var(--fp-fast) var(--fp-spring);
   --fp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h10M18 7h2M4 17h4M12 17h8'/%3E%3Ccircle cx='16' cy='7' r='2'/%3E%3Ccircle cx='10' cy='17' r='2'/%3E%3C/svg%3E");
@@ -321,7 +323,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   border: 1px solid var(--fp-line-2); border-radius: var(--fp-r-sm); background: var(--fp-surface); color: var(--fp-ink);
 }
 .match-guests { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--fp-line-2); }
-.match-guest-fields button, .remove-match-guest, .team-swap-trigger, .team-swap-groups button, .team-assignments > button {
+.match-guest-fields button, .remove-match-guest, .team-swap-trigger, .team-swap-groups button {
   border: 1px solid var(--fp-line-2); border-radius: var(--fp-r-sm); background: var(--fp-surface); color: var(--fp-ink-2); font-weight: 700;
   transition: background-color var(--fp-fast), transform var(--fp-fast) var(--fp-spring);
 }
@@ -356,6 +358,15 @@ html[data-theme='dark'] .team-card .team-player { border-top-color: #ffffff12; }
 .vs { flex: 0 0 44px; gap: 8px; color: var(--fp-ink-2); font: 400 14px var(--fp-display); }
 .team-swap-trigger { display: grid; width: 44px; height: 44px; place-items: center; padding: 0; margin: 0; border-radius: 50%; font-size: 17px; box-shadow: var(--fp-shadow-sm); }
 .balance-explanation-trigger { border: 1px solid var(--fp-line-2); border-radius: var(--fp-r-sm); background: var(--fp-surface); color: var(--fp-ink-2); }
+.versus .team-player-detail { min-width: 0; overflow-wrap: break-word; }
+/* Small phones: two side-by-side cards leave ~25px for a name, so the teams stack and the VS strip turns horizontal. */
+@media (max-width: 479px) {
+  .versus { flex-direction: column; }
+  .versus > .team-card { flex: none; width: 100%; }
+  .versus > .vs { display: flex; flex: none; flex-direction: row; align-items: center; justify-content: center; gap: 10px; }
+  .versus > .vs .balance-explanation-trigger { width: auto; margin-top: 0; padding-inline: 10px; }
+  .team-card.orange { animation-name: fp-rise; } .team-card.blue { animation-name: fp-rise; }
+}
 .unassigned { margin: 12px 4px 0; padding: 10px 14px; border-radius: var(--fp-r-md); background: var(--fp-surface-2); color: var(--fp-ink-2); }
 
 /* ---------- Pitch ---------- */
@@ -583,25 +594,24 @@ dialog::backdrop { background: #06120bb3; -webkit-backdrop-filter: blur(6px); ba
 }
 
 /* ---------- Matchday controls: fixed assignments and historical substitutions ---------- */
-.team-assignments { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--fp-line); }
-.team-assignment-heading { align-items: flex-start; gap: 12px; }
-.team-assignment-heading strong { color: var(--fp-ink); font-size: 15px; font-weight: 800; }
-.team-assignments .muted { color: var(--fp-muted); font-size: 13px; line-height: 1.4; }
-:is(.team-assignment-heading, .team-assignments) > button,
+.team-assignments { margin-top: 12px; padding-top: 0; border-top: 0; }
+.team-assignments .muted { margin: 0; color: var(--fp-muted); font-size: 13px; line-height: 1.4; }
+/* Call-up tools: the WhatsApp paste and fixed teams share one row of equal pills. */
+.callup-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.team-assignment-details { display: grid; gap: 10px; justify-items: start; margin-top: 12px; }
+.team-assignment-details > .team-assignment-list { justify-self: stretch; margin-top: 0; }
+.team-assignment-clear,
 .team-assignment-row button, .history-substitution-trigger, .add-match-guest-trigger {
   min-height: 40px; padding: 8px 14px; border: 1px solid var(--fp-line-2); border-radius: 999px;
   background: var(--fp-surface-2); color: var(--fp-ink); font: 800 13px/1.1 var(--fp-font); white-space: nowrap;
   transition: border-color var(--fp-fast), background-color var(--fp-fast), color var(--fp-fast), transform var(--fp-fast) var(--fp-ease);
 }
-.team-assignment-heading > button { flex: 0 0 auto; }
-:is(.team-assignment-heading, .team-assignments) > button[aria-pressed='true'],
 .team-assignment-row button[aria-pressed='true'] {
   border-color: var(--fp-select-line); background: var(--fp-select); color: var(--fp-select-ink);
   box-shadow: 0 0 0 1px var(--fp-select-line) inset;
 }
-.team-assignments > button:hover { text-decoration: none; }
 @media (hover: hover) {
-  :is(.team-assignment-heading, .team-assignments) > button:not([aria-pressed='true']):hover,
+  .team-assignment-clear:hover,
   .team-assignment-row button:not([aria-pressed='true']):hover, .history-substitution-trigger:hover, .add-match-guest-trigger:hover { border-color: var(--fp-ink-2); }
 }
 .team-assignment-list { margin-top: 12px; gap: 8px 18px; }
@@ -705,7 +715,7 @@ dialog::backdrop { background: #06120bb3; -webkit-backdrop-filter: blur(6px); ba
 .certainty-low i { background: var(--fp-danger); }
 .rating-sd { color: var(--fp-muted); font: 500 11px var(--fp-mono); }
 .panel-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
-.panel-heading-actions > button { min-height: 44px; padding-inline: 14px; border-radius: var(--fp-r-md); font: 800 14px/1.1 var(--fp-font); letter-spacing: -.1px; }
+.panel-heading-actions > button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding-inline: 14px; border-radius: var(--fp-r-md); font: 800 14px/1.1 var(--fp-font); letter-spacing: -.1px; }
 :is(.panel-heading-actions, .vote-entry, .assessment-modal) > .cancel-button { background: var(--fp-surface-2); border: 1px solid var(--fp-line); color: var(--fp-ink-2); box-shadow: var(--fp-shadow-sm); transition: transform var(--fp-fast) var(--fp-ease), background var(--fp-fast), border-color var(--fp-fast); }
 @media (hover: hover) and (pointer: fine) {
   :is(.panel-heading-actions, .vote-entry, .assessment-modal) .cancel-button:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--fp-line-2); background: var(--fp-surface); }
@@ -869,15 +879,18 @@ kbd { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--fp-line-2); bo
 }
 
 /* ---------- WhatsApp list paste (call-up) ---------- */
-.paste-list-trigger {
-  display: inline-flex; align-items: center; gap: 7px; min-height: var(--fp-tap); margin-top: 10px; padding: 8px 14px;
-  border: 1px dashed var(--fp-select-line); border-radius: 999px; background: var(--fp-surface-2); color: var(--fp-ink);
+.callup-tool {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: var(--fp-tap); padding: 8px 14px;
+  border: 1px solid var(--fp-line-2); border-radius: 999px; background: var(--fp-surface-2); color: var(--fp-ink);
   font: 800 13px/1.1 var(--fp-font); white-space: nowrap;
   transition: border-color var(--fp-fast), background-color var(--fp-fast), transform var(--fp-fast) var(--fp-ease);
 }
-.paste-list-trigger:active:not(:disabled) { transform: scale(.97); }
-@media (hover: hover) { .paste-list-trigger:hover:not(:disabled) { border-style: solid; background: var(--fp-select); color: var(--fp-select-ink); transform: translateY(-1px); } }
-.paste-list-trigger:focus-visible, .list-import-option:focus-visible, .list-import-paste textarea:focus-visible { outline: 3px solid var(--fp-accent); outline-offset: 2px; }
+.callup-tool[aria-pressed='true'] { border-color: var(--fp-select-line); background: var(--fp-select); color: var(--fp-select-ink); box-shadow: 0 0 0 1px var(--fp-select-line) inset; }
+.callup-tool:active:not(:disabled) { transform: scale(.97); }
+@media (hover: hover) { .callup-tool:hover:not(:disabled):not([aria-pressed='true']) { border-color: var(--fp-ink-2); transform: translateY(-1px); } }
+/* Phones: the pills fill the row together, and wrap to full-width rows only when both no longer fit. */
+@media (max-width: 560px) { .callup-tools { gap: 6px; } .callup-tool { flex: 1 1 auto; gap: 5px; padding-inline: 10px; font-size: 12px; } }
+.callup-tool:focus-visible, .list-import-option:focus-visible, .list-import-paste textarea:focus-visible { outline: 3px solid var(--fp-accent); outline-offset: 2px; }
 
 .list-import-modal { width: min(100%, 640px); max-height: min(92dvh, 820px); overflow-y: auto; display: grid; gap: 14px; align-content: start; }
 .list-import-paste { display: grid; gap: 8px; color: var(--fp-ink-2); font-weight: 800; font-size: 13px; }

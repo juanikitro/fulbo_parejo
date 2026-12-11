@@ -20,7 +20,6 @@ h2 { font-size: 19px; letter-spacing: -.7px; } .eyebrow { color: #65715f; font: 
 .make-teams-button { min-height: 42px; border: 1px solid #0e2115; border-radius: 11px; padding: 10px 13px; background: linear-gradient(135deg, #1b3825, #14261b); box-shadow: 0 4px 0 #07130a, inset 0 1px 0 #ffffff24; letter-spacing: .1px; transition: transform .15s ease, box-shadow .15s ease, background .15s ease; }.make-teams-button:hover:not(:disabled) { background: linear-gradient(135deg, #255036, #172d20); box-shadow: 0 5px 0 #07130a, inset 0 1px 0 #ffffff30; transform: translateY(-1px); }.make-teams-button:active:not(:disabled) { box-shadow: 0 1px 0 #07130a, inset 0 1px 0 #00000020; transform: translateY(3px); }.make-teams-button:focus-visible { outline: 3px solid #f2b13f; outline-offset: 3px; }
 .callup-counter { margin-top: 7px; color: #526857; font: 11px 'DM Mono', monospace; }
 .team-assignments { margin-top: 14px; padding-top: 8px; border-top: 1px solid #d9d4bf; }
-.team-assignment-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }.team-assignment-heading > div { display: grid; gap: 2px; }.team-assignment-heading strong { font-size: 13px; }.team-assignment-heading .muted { margin: 0; }
 .team-assignments p { margin: 0 0 8px; }
 .team-assignments :is(summary, select, button) { scroll-margin-bottom: 86px; }
 .team-assignments :is(summary, select, button):focus-visible { outline: 3px solid #f2b13f; outline-offset: 2px; }
@@ -29,10 +28,8 @@ h2 { font-size: 19px; letter-spacing: -.7px; } .eyebrow { color: #65715f; font: 
 .team-assignment-row > span { display: grid; overflow-wrap: anywhere; }
 .team-assignment-row small { font-size: 11px; }
 .team-assignment-row > div { display: flex; gap: 5px; }.team-assignment-row button { min-height: 36px; padding: 4px 8px; border: 1px solid #d9d4bf; border-radius: 8px; background: transparent; color: inherit; font: inherit; }.team-assignment-row button[aria-pressed='true'] { border-color: #172018; background: #ddf4ce; color: #172018; font-weight: 800; }
-.team-assignments > button { min-height: 44px; margin-bottom: 10px; padding: 4px 9px; border: 1px solid #d9d4bf; border-radius: 8px; background: transparent; color: inherit; font-size: 13px; }
-.team-assignments > button:hover { text-decoration: underline; }
 .team-assignment-error { margin: 10px 0 0; color: #8f2e1a; font-size: 13px; font-weight: 700; }
-html[data-theme='dark'] :is(.team-assignments, .team-assignment-row button, .team-assignment-heading > button, .team-assignments > button) { border-color: #3c5142; }
+html[data-theme='dark'] :is(.team-assignments, .team-assignment-row button, .team-assignment-clear) { border-color: #3c5142; }
 html[data-theme='dark'] .team-assignment-row button[aria-pressed='true'] { background: #2d4d31; color: #edf4ed; }
 html[data-theme='dark'] .team-assignment-error { color: #ffb1a0; }
 html[data-theme='dark'] .make-teams-button[data-rebalance]:hover { background: #e5f4cd; color: #152019; }
