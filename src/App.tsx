@@ -17,10 +17,11 @@ import { isGoalkeeper, operationalRating, type MatchProposal, type Player, type 
 import type { ProposalPlayer } from './domain/matchProposalContract'
 import { playerColors, playerIcons } from './data/catalog'
 import { formatMatchShareText, formatMatchShareTitle, formatSharedPlayerName, formatShareMovement } from './lib/matchShare'
-import { acceptRosterInvitation, applyRatingAssessment, createPlayer, createRoster, createRosterInvitation, findExistingRosterId, getRosterRole, listRosterAccess, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, loadProposalCatalog, manageMatchHistory, recordGuestMatch, recordMatch, renameRoster, resetPlayerLearning, removeRosterAccess, setArchived, transferRosterOwnership, updatePlayer, updateRosterAccessRole, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
+import { acceptRosterInvitation, applyRatingAssessment, createPlayer, createRoster, createRosterInvitation, findExistingRosterId, getRosterRole, listRosterAccess, loadAccessibleRosters, loadActiveRosterId, saveActiveRosterId, listMyPlayers, loadChemistryHistory, loadHistory, loadLatestPlayerOffsets, loadPlayerMatchHistory, loadPlayers, loadProposalCatalog, manageMatchHistory, recordGuestMatch, recordMatch, renameRoster, resetPlayerLearning, removeRosterAccess, setArchived, transferRosterOwnership, updatePlayer, updateRosterAccessRole, type HistoryEntry, type PlayerMatchHistoryEntry, type RosterSummary } from './lib/repository'
 import { authErrorMessage } from './lib/authCallback'
 import { isTransientError, retry } from './lib/retry'
 import { adminHash } from './admin/metrics'
+import { readPlayerLinkToken, rememberPendingPlayerLink } from './lib/playerLink'
 import { browserStorage, clearPendingInvite, loadRosterForRole, readInviteToken, rememberPendingInvite, resolveStartupRoster, type StartupDeps, type StartupRoster } from './lib/rosterStartup'
 import { canInviteRole, canManageRosterAccess, generateWhatsAppInvitation, runOnce, type RosterAccessEntry, type RosterRole } from './lib/rosterAccess'
 import GuestMatchTab from './views/GuestMatchTab'
@@ -40,6 +41,9 @@ const PlayerDetail = lazy(() => import('./views/PlayerDetail'))
 const PlayerChemistryPanel = lazy(() => import('./views/PlayerChemistryPanel'))
 const LandingPage = lazy(() => import('./views/LandingPage'))
 const AdminPage = lazy(() => import('./views/AdminPage'))
+const MyPlayerPage = lazy(() => import('./views/MyPlayerPage'))
+const PlayerAccountLink = lazy(() => import('./views/PlayerAccountLink'))
+const myCardHash = (hash: string) => hash === '#/mi-ficha'
 
 type Tab = 'squad' | 'match' | 'history'
 type ThemePreference = 'system' | 'light' | 'dark'
@@ -422,6 +426,10 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
   const isAccountCurrent = useCallback(() => userId !== null && actor.current === userId, [userId])
   const [adminRoute, setAdminRoute] = useState(() => adminHash(window.location.hash))
   const [adminAccess, setAdminAccess] = useState<{ userId: string; allowed: boolean } | null>(null)
+  // Cuenta vinculada: "Mi ficha" opens from #/mi-ficha or from a ?ficha= link (kept across the Google login).
+  const [cardToken] = useState(() => readPlayerLinkToken(window.location.search, browserStorage()))
+  const [myCardRoute, setMyCardRoute] = useState(() => myCardHash(window.location.hash) || Boolean(cardToken))
+  const [myCards, setMyCards] = useState<{ userId: string; count: number } | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
   useEffect(() => {
@@ -443,7 +451,7 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
   }, [themePreference])
 
   useEffect(() => {
-    const sync = () => setAdminRoute(adminHash(window.location.hash))
+    const sync = () => { setAdminRoute(adminHash(window.location.hash)); if (myCardHash(window.location.hash)) setMyCardRoute(true) }
     window.addEventListener('hashchange', sync)
     sync()
     return () => window.removeEventListener('hashchange', sync)
@@ -455,6 +463,18 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
     void import('./admin/api').then(({ isAdmin }) => isAdmin()).then((allowed) => {
       if (active && actor.current === userId) setAdminAccess({ userId, allowed })
     }).catch(() => { if (active && actor.current === userId) setAdminAccess({ userId, allowed: false }) })
+    return () => { active = false }
+  }, [userId])
+
+  useEffect(() => {
+    if (!userId) { setMyCards(null); return }
+    let active = true
+    void listMyPlayers().then(async (mine) => {
+      if (!active || actor.current !== userId) return
+      setMyCards({ userId, count: mine.length })
+      // An account that only has a linked player lands on its card instead of the roster onboarding.
+      if (mine.length && !window.location.hash && !(await loadAccessibleRosters()).length && active && actor.current === userId) setMyCardRoute(true)
+    }).catch(() => { if (active && actor.current === userId) setMyCards({ userId, count: 0 }) })
     return () => { active = false }
   }, [userId])
 
@@ -496,23 +516,31 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
   const login = async () => {
     if (!configured) { setMessage('Conectá Supabase para usar tu plantel privado: faltan sus variables públicas en este entorno.'); return }
     rememberPendingInvite(window.location.search, browserStorage())
+    rememberPendingPlayerLink(window.location.search, browserStorage())
     try { await signInWithGoogle() } catch (error) { setMessage(error instanceof Error ? error.message : 'No se pudo iniciar sesión.') }
   }
 
   if (!sessionReady) return <main className="app-shell"><header className="topbar"><h1>Fulbo<em>Parejo</em></h1><ThemeSelector preference={themePreference} onChange={changeThemePreference} /></header><section className="panel"><h2>Cargando tu vestuario…</h2></section></main>
   if (!userId) return <main className="landing-shell">{message && <NoticeToast message={message} onClose={() => setMessage(null)} />}<Suspense fallback={<TabLoader label="Armando la portada…" />}><LandingPage onLogin={() => void login()} themeControl={<ThemeSelector preference={themePreference} onChange={changeThemePreference} />} /></Suspense></main>
   const canOpenAdmin = adminAccess?.userId === userId && adminAccess.allowed
+  if (myCardRoute) {
+    const openRoster = () => { if (myCardHash(window.location.hash)) window.location.hash = ''; setMyCardRoute(false) }
+    return <Suspense fallback={<main className="app-shell"><TabLoader label="Abriendo tu ficha…" /></main>}><MyPlayerPage key={userId} token={cardToken}
+      themeControl={<ThemeSelector preference={themePreference} onChange={changeThemePreference} />} onOpenRoster={openRoster}
+      onLogout={() => { void signOut().catch((error) => setMessage(error instanceof Error ? error.message : 'No se pudo cerrar sesión.')) }} /></Suspense>
+  }
   if (adminRoute) {
     const exit = () => { window.location.hash = '' }
     if (adminAccess?.userId !== userId) return <main className="app-shell"><TabLoader label="Verificando acceso…" /></main>
     if (!canOpenAdmin) return <main className="app-shell"><section className="panel"><p role="alert">No tenés permiso para acceder a esta sección.</p><button type="button" onClick={exit}>Volver</button></section></main>
     return <Suspense fallback={<main className="app-shell"><TabLoader label="Abriendo administración…" /></main>}><AdminPage key={userId} onExit={exit} /></Suspense>
   }
-  return <AuthenticatedApp key={userId} userId={userId} themePreference={themePreference} changeThemePreference={changeThemePreference} planGuestMatch={planGuestMatch} onFirstRosterSaved={onFirstRosterSaved} isAccountCurrent={isAccountCurrent} canOpenAdmin={canOpenAdmin} />
+  return <AuthenticatedApp key={userId} userId={userId} themePreference={themePreference} changeThemePreference={changeThemePreference} planGuestMatch={planGuestMatch} onFirstRosterSaved={onFirstRosterSaved} isAccountCurrent={isAccountCurrent} canOpenAdmin={canOpenAdmin} canOpenMyCard={myCards?.userId === userId && myCards.count > 0} />
 }
 
-function AuthenticatedApp({ userId, themePreference, changeThemePreference, planGuestMatch, onFirstRosterSaved, isAccountCurrent, canOpenAdmin }: {
+function AuthenticatedApp({ userId, themePreference, changeThemePreference, planGuestMatch, onFirstRosterSaved, isAccountCurrent, canOpenAdmin, canOpenMyCard = false }: {
   canOpenAdmin: boolean
+  canOpenMyCard?: boolean
   onFirstRosterSaved?: () => void
   isAccountCurrent: () => boolean
   planGuestMatch: AppGuestMatchPlanner
@@ -1117,7 +1145,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
 
   return <main className="app-shell">
     {message && <NoticeToast message={message} onClose={() => setMessage(null)} />}
-    <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && (rosterRole === 'owner' || rosters.length > 1) ? <RosterSwitcher key={JSON.stringify([rosterId, rosterRole])} currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading || rosterSaving || inviting || Boolean(actionUserId)} onSelect={requestRosterSelect} onCreate={rosterRole === 'owner' ? saveNewRoster : undefined} onRename={rosterRole === 'owner' ? saveRosterName : undefined} /> : null}</div><div className="header-actions">{canOpenAdmin && <a className="admin-dashboard-link" href="#/admin" aria-label="Abrir tablero de administración" title="Tablero de administración"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></svg></a>}{installPrompt.canOpen && <InstallAppButton onOpen={installPrompt.openManually} />}{manager && <SystemHelpButton onOpen={() => setRatingInfoOpen(true)} />}<ThemeSelector preference={themePreference} onChange={changeThemePreference} />{manager && <button ref={accessButton} type="button" className="invite-button" aria-label="Acceso al plantel" title="Acceso al plantel" aria-haspopup="dialog" disabled={saving} onClick={() => { setAccessLoading(true); setAccessOpen(true) }}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving || inviting || Boolean(actionUserId)} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
+    <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && (rosterRole === 'owner' || rosters.length > 1) ? <RosterSwitcher key={JSON.stringify([rosterId, rosterRole])} currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading || rosterSaving || inviting || Boolean(actionUserId)} onSelect={requestRosterSelect} onCreate={rosterRole === 'owner' ? saveNewRoster : undefined} onRename={rosterRole === 'owner' ? saveRosterName : undefined} /> : null}</div><div className="header-actions">{canOpenAdmin && <a className="admin-dashboard-link" href="#/admin" aria-label="Abrir tablero de administración" title="Tablero de administración"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></svg></a>}{canOpenMyCard && <a className="admin-dashboard-link my-card-link" href="#/mi-ficha" aria-label="Ver mi ficha" title="Mi ficha"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="11" r="2.2" /><path d="M5.8 16.2c.7-1.6 1.9-2.4 3.2-2.4s2.5.8 3.2 2.4M14.5 10h4M14.5 13.5h3" /></svg></a>}{installPrompt.canOpen && <InstallAppButton onOpen={installPrompt.openManually} />}{manager && <SystemHelpButton onOpen={() => setRatingInfoOpen(true)} />}<ThemeSelector preference={themePreference} onChange={changeThemePreference} />{manager && <button ref={accessButton} type="button" className="invite-button" aria-label="Acceso al plantel" title="Acceso al plantel" aria-haspopup="dialog" disabled={saving} onClick={() => { setAccessLoading(true); setAccessOpen(true) }}>🔗</button>}<button className="logout-button" aria-label="Salir" title="Salir" disabled={saving || inviting || Boolean(actionUserId)} onClick={() => void logout()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9" /><path d="M11 12h9m-3-3 3 3-3 3" /></svg></button></div></header>
     {installPrompt.open && <InstallPrompt onDismiss={installPrompt.dismiss} />}
     {rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> :
       rosterRole === 'player' && rosterId ? <GuestMatchTab key={rosterId} rosterId={rosterId} catalog={proposalCatalog} /> :
@@ -1216,7 +1244,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       onClose={() => { setTeamSwapOpen(false); setManualSelection(null) }} onSelect={swapComparable} />}
     {editingHistory && <ResultEditor substitutions={<HistorySubstitutions slots={historySubstitutionSlots} players={players.map(({ id, name, archived }) => ({ id, name, active: !archived }))} unassignedPlayerId={editingHistory.unassignedPlayerId ?? null} drafts={historySubstitutionDrafts} saving={saving} onChange={setHistorySubstitution} />} result={historyResult} goalDifference={goalDifference} saving={saving} participants={historyParticipants} performanceRatings={performanceRatings} goalDrafts={goalDrafts} existingGoals={new Map(editingHistory.playerOffsets.map(({ playerId, goals }) => [playerId, goals]))} onPlayerGoalsChange={setPlayerGoals} onClose={closeHistoryEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onResultChange={setHistoryResult} onSave={() => void saveHistoryEdit()} />}
     {canManageRatings && detailPlayer && <Suspense fallback={<TabLoader label="Cargando ficha…" />}><PlayerDetail player={players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer} history={playerMatchHistory} loading={playerHistoryLoading} error={playerHistoryError} saving={saving} onReset={() => void resetLearning(detailPlayer)} onClose={closePlayerDetail}
-      chemistryPanel={<Suspense fallback={<TabLoader label="Cargando química…" />}><PlayerChemistryPanel playerId={detailPlayer.id} players={players} pairs={chemistryPairs} /></Suspense>} /></Suspense>}
+      chemistryPanel={<Suspense fallback={<TabLoader label="Cargando química…" />}><PlayerChemistryPanel playerId={detailPlayer.id} players={players} pairs={chemistryPairs} /></Suspense>}
+      accountLink={rosterId ? <Suspense fallback={<TabLoader label="Cargando cuenta…" />}><PlayerAccountLink key={detailPlayer.id} rosterId={rosterId} player={players.find(({ id }) => id === detailPlayer.id) ?? detailPlayer} /></Suspense> : undefined} /></Suspense>}
     {ratingInfoOpen && <RatingInfo onClose={() => setRatingInfoOpen(false)} />}
     {accessOpen && <RosterAccessDialog actorRole={rosterRole} entries={accessEntries} loading={accessLoading} loadError={accessLoadError} inviteError={accessActionError} inviting={inviting} actionUserId={actionUserId} onClose={closeAccess} onInvite={(role) => void invite(role)} onChangeRole={(entry, role) => void changeAccess(entry, role)} onRemove={(entry) => void changeAccess(entry, 'remove')} onTransfer={(entry) => void changeAccess(entry, 'transfer')} />}
     <nav className="bottom-nav" aria-label="Secciones">{([['squad', 'Plantel'], ['match', 'Nuevo partido'], ['history', 'Historial']] as const).map(([key, label]) => <button type="button" className={tab === key ? 'active' : ''} aria-current={tab === key ? 'page' : undefined} key={key} onClick={() => setTab(key)}><NavIcon tab={key} />{label}</button>)}</nav>

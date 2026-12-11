@@ -1,0 +1,54 @@
+/*
+ * Cuenta vinculada and Mi ficha (docs/plans/2026-12-11-player-card-account-link-design.md).
+ * Loaded by the lazy views that use it; only the app tokens of app.css, so dark mode follows.
+ */
+
+/* ---------- Cuenta del jugador (DT, inside the player detail) ---------- */
+.account-link { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--fp-line); border-radius: var(--fp-r-md); background: var(--fp-surface-2); }
+.account-link-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.account-link-heading h3 { margin: 0; color: var(--fp-ink); font-size: 14px; }
+.account-link-state { padding: 4px 9px; border-radius: 99px; background: var(--fp-surface-3); color: var(--fp-ink-2); font: 700 11px/1.2 'DM Mono', monospace; white-space: nowrap; }
+.account-link-state.is-linked { background: var(--fp-select); color: var(--fp-select-ink); }
+.account-link-state.is-pending { background: #f7e6b8; color: #5d4511; }
+html[data-theme='dark'] .account-link-state.is-pending { background: #4a3b14; color: #f8e2a6; }
+.account-link-copy { margin: 0; color: var(--fp-ink-2); font-size: 13px; line-height: 1.5; }
+.account-link-share { display: grid; gap: 8px; }
+.account-link-url { display: grid; gap: 5px; color: var(--fp-muted); font-size: 12px; font-weight: 700; }
+.account-link-url input { min-height: var(--fp-tap); padding: 0 12px; border: 1px solid var(--fp-line-2); border-radius: var(--fp-r-sm); background: var(--fp-surface); color: var(--fp-ink); font: 12px 'DM Mono', monospace; }
+.account-link-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.account-link-button { display: inline-flex; flex: 1 1 150px; min-height: var(--fp-tap); align-items: center; justify-content: center; padding: 0 14px; border: 1px solid var(--fp-line-2); border-radius: var(--fp-r-sm); background: var(--fp-surface); color: var(--fp-ink); font: 800 13px var(--fp-font); text-decoration: none; cursor: pointer; transition: transform var(--fp-fast) var(--fp-ease), box-shadow var(--fp-fast) var(--fp-ease), background var(--fp-fast) var(--fp-ease); }
+.account-link-button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: var(--fp-shadow-sm); }
+.account-link-button:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+.account-link-button:focus-visible { outline: 3px solid var(--fp-accent); outline-offset: 2px; }
+.account-link-button:disabled { opacity: .55; cursor: not-allowed; }
+.account-link-button.primary { border-color: transparent; background: linear-gradient(180deg, var(--fp-brand-a), var(--fp-brand-b)); color: var(--fp-on-brand); box-shadow: var(--fp-shadow-brand); }
+.account-link-button.danger { border-color: var(--fp-danger); background: var(--fp-danger-bg); color: var(--fp-danger); }
+
+/* ---------- Mi ficha (linked account) ---------- */
+.my-card-shell { display: grid; align-content: start; gap: 14px; }
+.my-card-shell .panel { margin-top: 0; }
+.my-card-roster-link { min-height: var(--fp-tap); padding: 0 12px; border: 1px solid var(--fp-line-2); border-radius: var(--fp-r-sm); background: var(--fp-surface); color: var(--fp-ink); font: 800 12px var(--fp-font); cursor: pointer; }
+.my-card-roster-link:hover { box-shadow: var(--fp-shadow-sm); }
+.my-card-roster-link:focus-visible, .my-card-switch button:focus-visible { outline: 3px solid var(--fp-accent); outline-offset: 2px; }
+.my-card-notice { margin: 0; padding: 11px 14px; border-radius: var(--fp-r-sm); background: var(--fp-select); color: var(--fp-select-ink); font-size: 13px; font-weight: 700; }
+.my-card-error { margin: 0; }
+.my-card-empty h2 { margin: 6px 0 8px; }
+.my-card-switch { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+.my-card-switch button { display: grid; grid-template-columns: 30px auto; align-items: center; column-gap: 8px; min-height: 52px; padding: 6px 12px 6px 8px; border: 1px solid var(--fp-line-2); border-radius: var(--fp-r-md); background: var(--fp-surface); color: var(--fp-ink); font: 800 13px var(--fp-font); text-align: left; white-space: nowrap; cursor: pointer; }
+.my-card-switch button span { grid-row: span 2; display: grid; width: 30px; height: 30px; place-items: center; border-radius: 50%; }
+.my-card-switch button small { color: var(--fp-muted); font-size: 11px; font-weight: 600; }
+.my-card-switch button[aria-pressed='true'] { border-color: var(--fp-select-line); background: var(--fp-select); color: var(--fp-select-ink); }
+.my-card-history-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.my-card-history-heading h2 { margin: 4px 0 0; }
+.my-card-record { display: flex; align-items: baseline; gap: 3px; margin: 0; color: var(--fp-muted); font: 700 11px 'DM Mono', monospace; }
+.my-card-record b { margin-left: 6px; color: var(--fp-ink); font-size: 17px; }
+.my-card-history ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.my-card-match { display: grid; gap: 4px; padding: 11px 12px 11px 14px; border: 1px solid var(--fp-line); border-left: 4px solid var(--fp-line-2); border-radius: var(--fp-r-sm); background: var(--fp-surface); }
+.my-card-match.result-win { border-left-color: #2d8658; }
+.my-card-match.result-loss { border-left-color: #b24b45; }
+.my-card-match-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.my-card-match-top strong { color: var(--fp-ink); font-size: 14px; }
+.my-card-match-top time { color: var(--fp-muted); font: 11px 'DM Mono', monospace; white-space: nowrap; }
+.my-card-match p { margin: 0; color: var(--fp-ink-2); font-size: 12px; line-height: 1.45; }
+.my-card-match p span { display: inline-block; min-width: 50px; color: var(--fp-muted); font: 700 10px 'DM Mono', monospace; text-transform: uppercase; }
+.my-card-match .my-card-goals { color: var(--fp-ink); font-weight: 800; }

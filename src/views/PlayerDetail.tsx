@@ -15,11 +15,13 @@ type PlayerDetailProps = {
   onClose: () => void
   onReset?: () => void
   chemistryPanel?: ReactNode
+  /** Cuenta del jugador: link this player to a Google account (managers only). */
+  accountLink?: ReactNode
 }
 
 const fmt = (value: number) => value.toFixed(2)
 
-export default function PlayerDetail({ player, history, loading, error, saving, onClose, onReset, chemistryPanel }: PlayerDetailProps) {
+export default function PlayerDetail({ player, history, loading, error, saving, onClose, onReset, chemistryPanel, accountLink }: PlayerDetailProps) {
   const closeButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const opener = document.activeElement
@@ -56,6 +58,7 @@ export default function PlayerDetail({ player, history, loading, error, saving, 
       </div>}
       {!error && <PlayerStatistics history={history} loading={loading} />}
       {chemistryPanel}
+      {accountLink}
       <div className="player-detail-history">
         <h3>Partidos jugados{!loading && !error ? ` (${history.length})` : ''}</h3>
         {loading ? <p className="muted" role="status">Cargando partidos…</p>

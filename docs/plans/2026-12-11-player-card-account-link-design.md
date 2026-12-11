@@ -63,4 +63,23 @@ The token is stored as a SHA-256 hash, like roster invitations. The link URL is 
 
 ## Verification
 
-Filled in with observed results at the end of each task (see `odd/tasks/player-card-account-link.md`).
+All SQL suites run on a disposable `postgres:17-alpine` with the full migration chain (the T1 fixture is loaded right before `20261211220000`, which is then applied twice).
+
+- [x] **T1** `supabase/tests/hundred_point_scale.sql` with `hundred_point_scale_fixture.sql`: a 10-point roster and a 100-point roster with every timeline item (margins, votes, a guest match, a base edit, a reset, an assessment) recorded through the real RPCs before the migration.
+  - Legacy roster: every rating-sized value equals 10 × the old one (means within 1e-5; σ and per-match means within the old 4-decimal rounding × 10, 0.0011). No value appears or disappears.
+  - 100-point roster: unchanged (≤ 1e-6). Player order by learned rating unchanged in every roster.
+  - Every match is on scale 100; only the converted roster is marked; snapshots carry the new model digest.
+  - After the migration, a roster of players rated 6 and 8 replays with σ₀ 10 (not 1), `record_match` and `record_match_with_guests` store 100, and an assessment may target 90.
+  - No function in `fulbo_parejo` still contains `then 100 else 10`.
+  - RED: without the migration the suite fails ("legacy values are not ×10").
+  - The other suites still pass. `rating_timeline.sql` asserted the removed 10-point inference; it now asserts 100.
+- [x] **T1** Vitest: the swap tolerance is 15 points even when every rating is at most 10 (RED before), the same teams before and after a ×10 conversion, 1–100 input parsing, and the conversion of a demo roster saved on 10 points.
+- [x] **T2** `supabase/tests/player_accounts.sql`:
+  - Only managers create links; not for an archived or a foreign player; a Jugador (acceso) or an outsider is refused.
+  - Accepting links the account; reopening is idempotent; another account, a second player in the same roster, an expired or a replaced link are refused.
+  - The linked account gets its card (own posterior and two matches, guests as names) and is denied everything else: another player's card, every match table (0 rows), `player_accounts` and `player_rating_events` (permission denied), roster role, catalog, roster access and link management.
+  - Other people inside the card carry only `id`, `name`, `icon`, `color` (or `guest`); no other player's rating or any vote is in the JSON.
+  - Self-unlink, DT unlink, relink, and cascade on player delete. `anon` has no execute grant and no schema usage; RLS on, no table grants.
+  - RED: without the migration it fails (`create_player_link` does not exist). It also caught a NULL-comparison hole in `unlink_player_account` that let anyone cancel a pending link; fixed before commit.
+- [x] **T2** Backup contract: `test_restore.py` and `test_backup.py` admit `player_accounts` with data and RLS and reject it otherwise (RED: 2 errors before). 37 tests OK with `test_migrate.py`, in `python:3.12-slim`.
+- [ ] `infra/test/migration-runner/ledger-checks.mjs` was not run (it needs the migrations image built locally).

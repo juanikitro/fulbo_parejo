@@ -149,7 +149,7 @@ try {
     assert.ok(block, name + ' not found in archive_contract.py')
     return [...block[1].matchAll(/"([a-z_]+)"/g)].map((match) => match[1])
   }
-  const admitted = [...contractSet('APP_TABLES'), 'player_rating_events', ...contractSet('ELO_SNAPSHOT_TABLES'), ...contractSet('GUEST_RESULT_TABLES'), ...contractSet('RATING_STATE_TABLES')].sort().join(',')
+  const admitted = [...contractSet('APP_TABLES'), 'player_rating_events', ...contractSet('ELO_SNAPSHOT_TABLES'), ...contractSet('GUEST_RESULT_TABLES'), ...contractSet('RATING_STATE_TABLES'), ...contractSet('PLAYER_ACCOUNT_TABLES')].sort().join(',')
   const tablesSql = "select string_agg(c.relname, ',' order by c.relname collate \"C\") from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'fulbo_parejo' and c.relkind = 'r';"
   assert.equal(psql(tablesSql), admitted, 'fulbo_parejo tables after all migrations differ from the backup archive contract')
   // Negative control: the comparison itself must flag a table the contract does not list.

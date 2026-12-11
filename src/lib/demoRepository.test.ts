@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { previewAssessment } from '../domain/ratingAssessment'
-import { createDemoRepository, DEMO_ROSTER_ID, DEMO_USER_ID, upgradeLegacyDemoPlayers, type DemoStorage } from './demoRepository'
+import { createDemoRepository, DEMO_LINKED_PLAYER_ID, DEMO_ROSTER_ID, DEMO_USER_ID, upgradeLegacyDemoPlayers, type DemoStorage } from './demoRepository'
 
 const memoryStorage = (): DemoStorage => {
   const values = new Map<string, string>()
@@ -63,5 +63,19 @@ describe('demo repository', () => {
     expect(updated).toHaveLength(players.length)
     const reloaded = await createDemoRepository(storage).loadPlayers(DEMO_ROSTER_ID)
     expect(reloaded.find(({ id }) => id === target.id)?.learnedRating).toBe(expected.mean)
+  })
+
+  it('links the demo account to one player and serves only that card', async () => {
+    const demo = createDemoRepository(memoryStorage())
+    const [mine] = await demo.listMyPlayers()
+    expect(mine).toMatchObject({ playerId: DEMO_LINKED_PLAYER_ID, rosterId: DEMO_ROSTER_ID })
+    const card = await demo.loadMyPlayerCard(DEMO_LINKED_PLAYER_ID)
+    expect(card.matches.length).toBeGreaterThan(3)
+    expect(card.matches.every((match) => match.teammates.every((person) => !('learnedRating' in person)))).toBe(true)
+    // The last point of the evolution is the current mean.
+    expect(card.matches.at(-1)!.ratingAfter).toBeCloseTo(card.player.learnedRating, 2)
+    await expect(demo.loadMyPlayerCard('1')).rejects.toThrow('No tenés acceso')
+    await expect(demo.createPlayerLink('1')).rejects.toThrow('modo demo')
+    expect(await demo.listPlayerAccounts(DEMO_ROSTER_ID)).toEqual([expect.objectContaining({ playerId: DEMO_LINKED_PLAYER_ID, status: 'linked' })])
   })
 })
