@@ -1055,8 +1055,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   // Deletion errors stay in the dialog; on success the local session is cleared and the landing page returns.
   const deleteAccount = async () => {
     await deleteMyAccount()
-    setAccountOpen(false)
-    await clearLocalSession()
+    // The account is gone: never leave the dialog open on a failed local sign-out.
+    try { await clearLocalSession() } catch { setMessage('Tu cuenta se borró. Cerrá y volvé a abrir la aplicación.') } finally { setAccountOpen(false) }
   }
 
   useEffect(() => {

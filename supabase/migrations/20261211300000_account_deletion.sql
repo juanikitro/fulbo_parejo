@@ -66,6 +66,9 @@ begin
 
   delete from fulbo_parejo.roster_access where user_id = v_user;
   delete from auth.users where id = v_user;
+exception when foreign_key_violation then
+  -- A roster member deleted their own account at the same time; nothing was changed.
+  raise exception 'Otra persona de tus planteles cambió algo al mismo tiempo. Intentá de nuevo.';
 end;
 $$;
 

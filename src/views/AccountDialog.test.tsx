@@ -12,6 +12,7 @@ it('offers sign-out, the privacy policy and account deletion in an accessible di
   expect(html).toContain('Cerrar sesión')
   expect(html).toContain('href="/privacidad"')
   expect(html).toContain('Borrar cuenta')
+  expect(html).toContain('aria-label="Cerrar ventana de cuenta"')
 })
 
 it('disables every action while busy', () => {

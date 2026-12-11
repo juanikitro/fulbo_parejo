@@ -30,10 +30,11 @@ export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, o
   onCloseRef.current = locked ? () => undefined : onClose
 
   useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     closeButtonRef.current?.focus()
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') onCloseRef.current() }
     window.addEventListener('keydown', closeOnEscape)
-    return () => window.removeEventListener('keydown', closeOnEscape)
+    return () => { window.removeEventListener('keydown', closeOnEscape); if (opener?.isConnected) opener.focus() }
   }, [])
 
   useEffect(() => {
@@ -65,9 +66,9 @@ export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, o
     try { await onDelete() } catch (error) { setDeleteError(errorMessage(error, 'No se pudo borrar la cuenta.')); setDeleting(false) }
   }
 
-  return <div className="modal-backdrop" onMouseDown={() => onCloseRef.current()}>
+  return <div className="modal-backdrop" onMouseDown={() => { if (view === 'menu') onCloseRef.current() }}>
     <section className="result-modal account-dialog" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="account-dialog-title" aria-busy={locked} onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepFocusInDialog}>
-      <div className="form-heading"><div><p className="eyebrow">TU CUENTA</p><h2 id="account-dialog-title">{view === 'menu' ? 'Cuenta' : 'Borrar cuenta'}</h2></div><button ref={closeButtonRef} type="button" aria-label="Cerrar cuenta" disabled={locked} onClick={onClose}>×</button></div>
+      <div className="form-heading"><div><p className="eyebrow">TU CUENTA</p><h2 id="account-dialog-title">{view === 'menu' ? 'Cuenta' : 'Borrar cuenta'}</h2></div><button ref={closeButtonRef} type="button" aria-label="Cerrar ventana de cuenta" disabled={locked} onClick={onClose}>×</button></div>
       {view === 'menu' ? <div className="account-menu">
         <button type="button" className="save-player" disabled={locked} onClick={onSignOut}>Cerrar sesión</button>
         <a className="account-link" href="/privacidad">Política de privacidad</a>
@@ -78,12 +79,12 @@ export default function AccountDialog({ busy, onClose, onSignOut, loadPreview, o
           : preview.status === 'error' ? <p className="detail-error" role="alert">{preview.message}</p>
           : preview.entries.length === 0 ? <p className="muted">No tenés planteles propios ni compartidos.</p>
           : <ul className="account-delete-list">{preview.entries.map((entry) => <li key={entry.rosterId} className={`account-delete-${entry.outcome}`}><strong>{entry.rosterName}</strong><span>{describeDeletionOutcome(entry)}</span></li>)}</ul>}
-        <label className="account-delete-confirm">Para confirmar, escribí <strong>{ACCOUNT_DELETION_WORD}</strong>
+        <label className="account-delete-confirm"><span>Para confirmar, escribí <strong>{ACCOUNT_DELETION_WORD}</strong></span>
           <input ref={confirmInputRef} type="text" autoComplete="off" autoCapitalize="characters" spellCheck={false} value={confirmation} disabled={locked} onChange={(event) => setConfirmation(event.target.value)} />
         </label>
         {deleteError && <p className="detail-error" role="alert">{deleteError}</p>}
         <div className="account-delete-actions">
-          <button type="button" disabled={locked} onClick={() => { setView('menu'); setConfirmation(''); setDeleteError(null) }}>Volver</button>
+          <button type="button" className="account-secondary" disabled={locked} onClick={() => { setView('menu'); setConfirmation(''); setDeleteError(null) }}>Volver</button>
           <button type="submit" className="account-danger" disabled={locked || preview.status !== 'ready' || !canConfirmAccountDeletion(confirmation)}>{deleting ? 'Borrando…' : 'Borrar mi cuenta'}</button>
         </div>
       </form>}
