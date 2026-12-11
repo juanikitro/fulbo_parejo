@@ -109,6 +109,39 @@ modifica nada.
    borrado de cuenta `https://fulboparejo.juanikitro.com/borrar-cuenta`.
 10. **Data safety**, **clasificación de contenido** y **público objetivo** (ver abajo).
 
+## Ficha de la tienda (listo para pegar)
+
+Imágenes en `android/store-listing/` (las capturas salen del modo demo, viewport 400x800):
+
+| Campo de Play | Archivo |
+|---|---|
+| Ícono 512x512 | `android/store_icon.png` |
+| Feature graphic 1024x500 | `android/store-listing/feature-graphic.png` |
+| Capturas de teléfono | `android/store-listing/phone-1-convocatoria.png`, `phone-2-seleccion.png`, `phone-3-equipos.png` |
+
+- **Nombre**: `Fulbo Parejo`
+- **Descripción corta** (máx. 80): `Armá equipos parejos para tu fulbito en segundos, según el nivel de cada uno.`
+- **Descripción completa**:
+
+  ```text
+  Fulbo Parejo arma equipos equilibrados para tu partido de fútbol con amigos.
+
+  Cargá tu plantel una vez, marcá quiénes vinieron y la app reparte los jugadores
+  en dos equipos con un nivel lo más parejo posible, respetando porteros y posiciones.
+
+  • Plantel con posiciones y nivel de cada jugador.
+  • Convocatoria rápida: tocá quién vino y armá los equipos.
+  • Fijá jugadores en un equipo antes de armar.
+  • Invitados para el partido del día.
+  • Historial de partidos y ajuste del nivel según los resultados.
+  • Compartí el plantel con otros organizadores.
+
+  Sin publicidad. Podés borrar tu cuenta y tus datos desde la app.
+  ```
+
+- **Categoría**: Deportes. **Email de contacto**: `hola@mayofy.dev`.
+  **Sitio web**: `https://fulboparejo.juanikitro.com`.
+
 ## Data safety (respuestas sugeridas)
 
 Derivado de `src/` (revisado: login Google vía Supabase en `src/lib/supabase.ts`, `localStorage`
