@@ -12,7 +12,7 @@ from unittest.mock import call, Mock, patch
 
 import backup
 import restore
-from test_restore import BASE, ELO_SNAPSHOT, MIGRATED, MIGRATED_RLS, toc
+from test_restore import BASE, ELO_SNAPSHOT, GUEST_RESULTS, MIGRATED, MIGRATED_RLS, toc
 
 
 PRIVATE_HOST = "postgres.railway.internal"
@@ -199,6 +199,13 @@ class BackupTests(unittest.TestCase):
             self.run_backup()
         self.s3.put_object.assert_not_called()
         self.s3.delete_object.assert_not_called()
+
+    def test_archive_with_guest_results_is_uploaded_and_retained(self):
+        self.timeline_statuses = iter((b"t\n", b"t\n"))
+        self.toc = toc(BASE + MIGRATED + MIGRATED_RLS + ELO_SNAPSHOT + GUEST_RESULTS)
+        self.run_backup()
+        self.assertIn("ENCRYPTED_BACKUP_ROUNDTRIP_OK", self.output.getvalue())
+        self.s3.put_object.assert_called_once()
 
     def test_backup_and_restore_reject_same_partial_lineage_before_upload_or_retention(self):
         full = BASE + MIGRATED + MIGRATED_RLS

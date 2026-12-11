@@ -32,6 +32,8 @@ MIGRATED_RLS = ("ROW SECURITY fulbo_parejo player_rating_events postgres",)
 ELO_SNAPSHOT = tuple(f"{kind} fulbo_parejo {name} postgres"
                      for kind in ("TABLE", "TABLE DATA", "ROW SECURITY")
                      for name in ("match_participant_elo_backup", "player_elo_backup"))
+# The guest results migration stores per-match guests.
+GUEST_RESULTS = tuple(f"{kind} fulbo_parejo match_guests postgres" for kind in ("TABLE", "TABLE DATA", "ROW SECURITY"))
 
 
 def toc(entries):
@@ -58,6 +60,19 @@ class RestoreTests(unittest.TestCase):
         self.assertTrue(plan.migrated)
         self.assertEqual(plan.tables, tuple(sorted((*TABLES, "player_rating_events",
                                                     "player_elo_backup", "match_participant_elo_backup"))))
+
+    def test_guest_results_archive_includes_match_guests(self):
+        plan = restore.archive_plan(toc(BASE + MIGRATED + MIGRATED_RLS + ELO_SNAPSHOT + GUEST_RESULTS))
+        self.assertEqual(plan.tables, tuple(sorted((*TABLES, "player_rating_events", "player_elo_backup",
+                                                    "match_participant_elo_backup", "match_guests"))))
+
+    def test_rejects_match_guests_without_data_rls_or_timeline(self):
+        full = BASE + MIGRATED + MIGRATED_RLS + ELO_SNAPSHOT
+        for missing in GUEST_RESULTS[1:]:
+            with self.subTest(missing=missing), self.assertRaisesRegex(RuntimeError, "inventory"):
+                restore.archive_plan(toc(full + tuple(entry for entry in GUEST_RESULTS if entry != missing)))
+        with self.assertRaisesRegex(RuntimeError, "inventory"):
+            restore.archive_plan(toc(BASE + GUEST_RESULTS))
 
     def test_rejects_partial_elo_snapshot_or_snapshot_without_timeline(self):
         full = BASE + MIGRATED + MIGRATED_RLS

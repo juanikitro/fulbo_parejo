@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createPlayer, latestPlayerOffsets, loadPlayers, manageMatchHistory, toChemistryHistory, toHistoryEntries, toHistoryPage, toPlayerMatchHistoryEntries, updatePlayer, type HistoryEntry } from './repository'
+import { createPlayer, latestPlayerOffsets, loadPlayers, manageMatchHistory, recordGuestMatch, toChemistryHistory, toHistoryEntries, toHistoryPage, toPlayerMatchHistoryEntries, updatePlayer, type HistoryEntry } from './repository'
 
 const { from, rpc } = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn() }))
 vi.mock('./supabase', () => ({ supabase: { from, rpc } }))
@@ -43,6 +43,7 @@ describe('toHistoryEntries', () => {
       outcome: 'team_one',
       goalDifference: 2,
       playerOffsets: [],
+      guests: [],
     }])
   })
 
@@ -58,6 +59,7 @@ describe('toHistoryEntries', () => {
       outcome: 'team_two',
       goalDifference: null,
       playerOffsets: [{ playerId: 'nico', playerName: 'Nico', offset: -0.18, performanceRating: 1 }],
+      guests: [],
     }])
   })
 
@@ -79,7 +81,7 @@ describe('toHistoryPage', () => {
     ]
 
     expect(toHistoryPage(rows, 1)).toEqual({
-      entries: [{ id: 'new', createdAt: '2026-08-03T12:00:00.000Z', outcome: 'team_one', goalDifference: null, playerOffsets: [] }],
+      entries: [{ id: 'new', createdAt: '2026-08-03T12:00:00.000Z', outcome: 'team_one', goalDifference: null, playerOffsets: [], guests: [] }],
       hasMore: true,
     })
   })
@@ -139,5 +141,38 @@ describe('manageMatchHistory', () => {
       p_performance_ratings: [{ player_id: 'c', performance_rating: 0, goals: null }],
       p_substitutions: [{ outgoing_player_id: 'a', incoming_player_id: 'c', team: 1, ordinal: 0 }],
     })
+  })
+})
+
+describe('guest match results', () => {
+  const roster = (id: string) => ({ kind: 'roster' as const, id, name: id, icon: '⚽', color: '#000' })
+  const guest = (id: string, name: string) => ({ kind: 'guest' as const, id: `guest:${id}` as const, name, icon: '👤', color: '#d9d4bf' })
+
+  it('records a mixed match through record_match_with_guests without leaking guest ids', async () => {
+    rpc.mockReset()
+    rpc.mockResolvedValueOnce({ data: 'match-9', error: null })
+    const proposal = { kind: 'guest-match' as const,
+      teamOne: { name: 'Claro', players: [roster('a'), guest('g1', 'Luz')] },
+      teamTwo: { name: 'Oscuro', players: [roster('b'), guest('g2', 'Beto')] },
+      unassigned: guest('g3', 'Ana') }
+    const id = await recordGuestMatch('r1', proposal, 'teamTwo', 2,
+      new Map([['a', 1 as const], ['b', 0 as const], ['guest:g1', 2 as const]]),
+      new Map<string, number | null>([['a', 3], ['guest:g1', 0], ['guest:g2', null]]))
+    expect(id).toBe('match-9')
+    expect(rpc).toHaveBeenCalledWith('record_match_with_guests', {
+      p_roster_id: 'r1', p_team_one: ['a'], p_team_two: ['b'], p_unassigned_player_id: null,
+      p_outcome: 'team_two', p_goal_difference: 2,
+      p_performance_ratings: [{ player_id: 'a', performance_rating: 1, goals: 3 }, { player_id: 'b', performance_rating: 0 }],
+      p_guests: [{ name: 'Luz', team: 1, goals: 0 }, { name: 'Beto', team: 2, goals: null }, { name: 'Ana', team: null }],
+    })
+  })
+
+  it('maps match_guests rows into sorted history guests', () => {
+    const [entry] = toHistoryEntries([{
+      id: 'm', created_at: '2026-07-31T12:00:00.000Z', match_results: { outcome: 'draw', goal_difference: null }, match_participants: [],
+      match_guests: [{ name: 'Ana', team: null, ordinal: 1, goals: null }, { name: 'Beto', team: 2, ordinal: 1, goals: 1 }, { name: 'Luz', team: 1, ordinal: 2, goals: 0 }, { name: 'Zoe', team: 1, ordinal: 1, goals: null }],
+    }])
+    expect(entry.guests).toEqual([{ name: 'Zoe', team: 1, goals: null }, { name: 'Luz', team: 1, goals: 0 }, { name: 'Beto', team: 2, goals: 1 }, { name: 'Ana', team: null, goals: null }])
+    expect(toHistoryEntries([{ id: 'x', created_at: 'd', match_results: { outcome: 'draw', goal_difference: null }, match_participants: [] }])[0].guests).toEqual([])
   })
 })

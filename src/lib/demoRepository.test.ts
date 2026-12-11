@@ -33,6 +33,7 @@ describe('demo repository', () => {
   it('refuses to record results instead of pretending they were saved', async () => {
     const demo = createDemoRepository(memoryStorage())
     await expect(demo.recordMatch()).rejects.toThrow('modo demo')
+    await expect(demo.recordGuestMatch()).rejects.toThrow('modo demo')
     expect(await demo.loadHistory(DEMO_ROSTER_ID)).toEqual({ entries: [], hasMore: false })
   })
 
