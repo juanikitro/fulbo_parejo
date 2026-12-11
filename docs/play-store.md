@@ -91,6 +91,23 @@ cadena de migraciones), más las de Vitest. Límite conocido: si dos personas qu
 planteles borran su cuenta en el mismo instante, una de las dos recibe "Intentá de nuevo" y no se
 modifica nada.
 
+## Estado en Play Console (2026-12-11)
+
+| Paso | Estado |
+|---|---|
+| App creada (`com.juanikitro.fulboparejo`, cuenta personal) | Hecho |
+| Play App Signing + huellas en `assetlinks.json` | Hecho: app signing `84:A8:…:C4:86` y upload `0A:98:…:EF:7C`; `assetlinks:check` devuelve `"linked": true` |
+| Internal testing, versión 1 (1.0.0), lista `devs` | Publicada para testers internos |
+| Declaraciones (privacidad, anuncios, Advertising ID, clasificación, público 18+, Data safety, gobierno, finanzas, salud) | Completas |
+| Sign in details | Instrucciones del modo invitado con "full access" marcado. Play no guarda instrucciones sin esa casilla. Riesgo: la revisión puede pedir una cuenta de prueba |
+| Ficha es-419, categoría Sports, contacto | Completas. Ícono y feature graphic declarados como generados con IA |
+| Closed testing - Alpha (todos los países, lista `devs`, versión 1.0.0) | 15 cambios enviados a revisión de Google |
+| Producción | Bloqueada hasta tener 12 testers con opt-in durante 14 días |
+
+Para pasar a producción: sumá emails a la lista `devs` (o usá un Google Group) hasta tener 12
+personas que acepten el link de la prueba cerrada, esperá 14 días y tocá **Apply for production**
+en el Dashboard.
+
 ## Pasos del dueño (en orden)
 
 1. **Cuenta de desarrollador de Google Play.** Personal u organización. Según la ayuda oficial
