@@ -8,8 +8,19 @@ import type { RosterAccessEntry, RosterRole } from './rosterAccess'
 import { createDemoRepository } from './demoRepository'
 import { supabase } from './supabase'
 
+type LocalRepository = ReturnType<typeof createDemoRepository>
 // Without Supabase settings the app runs on a local demo roster instead of requiring a login.
-const demo = supabase ? null : createDemoRepository()
+const devDemo = supabase ? null : createDemoRepository()
+// Every function below asks this local backend first. With Supabase configured it is only set
+// in guest mode (see lib/guestMode), so a visitor without an account never reaches the server.
+let demo: LocalRepository | null = devDemo
+
+/** Switches guest mode's local roster on (repository) or off (null). The dev demo cannot be replaced. */
+export function setGuestRepository(repository: LocalRepository | null) {
+  if (!devDemo) demo = repository
+}
+
+export const usingGuestRepository = () => demo !== null && demo !== devDemo
 
 type PlayerRow = {
   id: string
