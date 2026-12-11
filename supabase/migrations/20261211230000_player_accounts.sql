@@ -25,7 +25,7 @@ revoke all on fulbo_parejo.player_accounts from public, anon, authenticated;
 -- DT: create (or replace a pending) link for one player. Valid for 3 days, like roster invitations.
 create function fulbo_parejo.create_player_link(p_player_id uuid)
 returns table (token text, expires_at timestamptz)
-language plpgsql security definer set search_path = fulbo_parejo as $$
+language plpgsql security definer set search_path = fulbo_parejo, pg_temp as $$
 declare
   v_player players;
   v_token text := encode(extensions.gen_random_bytes(32), 'hex');
@@ -52,7 +52,7 @@ $$;
 -- Player: link the signed-in account. Reopening an accepted link is idempotent.
 create function fulbo_parejo.accept_player_link(p_token text)
 returns uuid
-language plpgsql security definer set search_path = fulbo_parejo as $$
+language plpgsql security definer set search_path = fulbo_parejo, pg_temp as $$
 declare
   v_link player_accounts;
 begin
@@ -75,7 +75,7 @@ $$;
 -- DT or the linked account itself: remove the link (or a pending one).
 create function fulbo_parejo.unlink_player_account(p_player_id uuid)
 returns void
-language plpgsql security definer set search_path = fulbo_parejo as $$
+language plpgsql security definer set search_path = fulbo_parejo, pg_temp as $$
 declare
   v_link player_accounts;
 begin
@@ -93,7 +93,7 @@ $$;
 -- DT: link status of every player of the roster that has one.
 create function fulbo_parejo.list_player_accounts(p_roster_id uuid)
 returns table (player_id uuid, status text, display_name text, invite_expires_at timestamptz)
-language plpgsql stable security definer set search_path = fulbo_parejo as $$
+language plpgsql stable security definer set search_path = fulbo_parejo, pg_temp as $$
 begin
   if auth.uid() is null or not can_write_roster(p_roster_id) then
     raise exception 'Plantel no encontrado o sin permiso.' using errcode = '42501';
@@ -112,22 +112,28 @@ $$;
 -- Player: the players linked to the signed-in account.
 create function fulbo_parejo.list_my_players()
 returns table (player_id uuid, roster_id uuid, roster_name text, player_name text, icon text, color text)
-language sql stable security definer set search_path = fulbo_parejo as $$
+language sql stable security definer set search_path = fulbo_parejo, pg_temp as $$
   select p.id, r.id, coalesce(nullif(trim(r.name), ''), 'Plantel'), p.name, p.icon, p.color
   from player_accounts a join players p on p.id = a.player_id join rosters r on r.id = a.roster_id
   where auth.uid() is not null and a.user_id = auth.uid()
   order by r.name, p.name, p.id;
 $$;
 
--- Player: own profile, posterior and completed matches. Other people appear only
--- with name and visual identity; no rating, vote or goals of anyone else.
+-- Player: own profile, level band and completed matches. The level is the lower
+-- bound of its band (1, 40, 50 ... 90), never the rating; the evolution is the
+-- rating after each match rescaled to 0-100 between its own min and max, so only
+-- the shape is returned. No sigma and no offset (offsets carry the DT's votes).
+-- Other people appear only with name and visual identity.
 create function fulbo_parejo.get_my_player_card(p_player_id uuid)
 returns jsonb
-language plpgsql stable security definer set search_path = fulbo_parejo as $$
+language plpgsql stable security definer set search_path = fulbo_parejo, pg_temp as $$
 declare
   v_player players;
   v_roster_name text;
   v_matches jsonb;
+  v_min numeric;
+  v_max numeric;
+  v_evolution jsonb;
 begin
   select p.* into v_player from players p join player_accounts a on a.player_id = p.id
   where p.id = p_player_id and auth.uid() is not null and a.user_id = auth.uid();
@@ -141,9 +147,6 @@ begin
                      when (r.outcome = 'team_one') = (me.team = 1) then 'win' else 'loss' end,
       'goalDifference', r.goal_difference,
       'goals', me.goals,
-      'ratingAfter', me.rating_after,
-      'ratingSdAfter', me.rating_sd_after,
-      'offset', me.rating_offset,
       'teammates', (
         select coalesce(jsonb_agg(x.person order by x.guest, x.ord), '[]') from (
           select jsonb_build_object('id', o.id, 'name', o.name, 'icon', o.icon, 'color', o.color) as person, false as guest, mp.ordinal as ord
@@ -167,14 +170,25 @@ begin
   join match_results r on r.match_id = m.id
   where me.player_id = v_player.id and m.roster_id = v_player.roster_id and m.status = 'completed';
 
+  select min(me.rating_after), max(me.rating_after) into v_min, v_max
+  from match_participants me join matches m on m.id = me.match_id join match_results r on r.match_id = m.id
+  where me.player_id = v_player.id and m.roster_id = v_player.roster_id and m.status = 'completed' and me.rating_after is not null;
+  select coalesce(jsonb_agg(case when v_max = v_min then 50 else round((me.rating_after - v_min) / (v_max - v_min) * 100)::int end
+      order by coalesce(m.rating_order, 0), m.created_at, m.id), '[]')
+  into v_evolution
+  from match_participants me join matches m on m.id = me.match_id join match_results r on r.match_id = m.id
+  where me.player_id = v_player.id and m.roster_id = v_player.roster_id and m.status = 'completed' and me.rating_after is not null;
+
   return jsonb_build_object(
     'player', jsonb_build_object(
       'id', v_player.id, 'name', v_player.name, 'icon', v_player.icon, 'color', v_player.color,
       'preferredPosition', v_player.preferred_position, 'secondaryPosition', v_player.secondary_position,
-      'learnedRating', v_player.learned_rating, 'ratingSd', v_player.rating_sd,
+      'levelBandFrom', case when v_player.learned_rating < 40 then 1
+                            else least(90, floor(v_player.learned_rating / 10) * 10)::int end,
       'archived', v_player.archived_at is not null),
     'rosterName', v_roster_name,
-    'matches', v_matches);
+    'matches', v_matches,
+    'evolution', v_evolution);
 end;
 $$;
 

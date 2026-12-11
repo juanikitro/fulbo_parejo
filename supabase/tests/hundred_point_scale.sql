@@ -107,6 +107,42 @@ end;
 $test$;
 reset role;
 
+-- 9. Rollout guard: a stale tab cannot write a 10-point base into a converted roster.
+do $test$
+declare
+  v_legacy constant uuid := '23000000-0000-0000-0000-000000000010';
+  v_player constant uuid := '33000000-0000-0000-0000-000000010001';
+  v_failed boolean;
+begin
+  begin
+    insert into fulbo_parejo.players(roster_id, name, base_rating, learned_rating, elo_seed, icon, color)
+    values (v_legacy, 'Stale new', 7, 7, 7, 'P', '#000000');
+    v_failed := false;
+  exception when others then
+    if position('de 1 a 100' in sqlerrm) = 0 then raise; end if;
+    v_failed := true;
+  end;
+  if not v_failed then raise exception 'a 10-point base was stored in a converted roster'; end if;
+  begin
+    update fulbo_parejo.players set base_rating = 8 where id = v_player;
+    v_failed := false;
+  exception when others then
+    if position('de 1 a 100' in sqlerrm) = 0 then raise; end if;
+    v_failed := true;
+  end;
+  if not v_failed then raise exception 'a 10-point base edit was stored in a converted roster'; end if;
+  -- 100-point values, unchanged bases and rosters never on 10 points still pass.
+  insert into fulbo_parejo.players(roster_id, name, base_rating, learned_rating, elo_seed, icon, color)
+  values (v_legacy, 'Fresh new', 70, 70, 70, 'P', '#000000');
+  update fulbo_parejo.players set base_rating = base_rating, name = name where id = v_player;
+  insert into fulbo_parejo.players(roster_id, name, base_rating, learned_rating, elo_seed, icon, color)
+  values ('23000000-0000-0000-0000-000000000100', 'Low but hundred', 7, 7, 7, 'P', '#000000');
+  -- After the 14-day window the guard is off.
+  update fulbo_parejo.rosters set rating_scale_upgraded_at = now() - interval '15 days' where id = v_legacy;
+  update fulbo_parejo.players set base_rating = 8 where id = v_player;
+end;
+$test$;
+
 -- 8. No server function still infers a 10-point scale.
 do $test$
 begin

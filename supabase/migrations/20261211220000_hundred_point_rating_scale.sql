@@ -117,3 +117,30 @@ begin
   end loop;
 end;
 $replay$;
+
+-- 6. Rollout guard. A browser tab opened before this migration may still hold a
+-- converted roster in 10-point units and send a new or edited base rating of 1-10.
+-- For 14 days after a roster was converted, a base rating of 10 or less written to
+-- it (a new player, or a changed base) is refused with a reload hint instead of
+-- being stored as a 1-100 value. Rosters that were never on the 10-point scale
+-- (and every roster after the window) are not affected; the old client already
+-- used 100 points for empty rosters. A rewrite of an unchanged base passes.
+create or replace function fulbo_parejo.guard_converted_roster_base_rating()
+returns trigger
+language plpgsql security definer set search_path = fulbo_parejo, pg_temp as $$
+begin
+  if new.base_rating is not null and new.base_rating <= 10
+     and (tg_op = 'INSERT' or new.base_rating is distinct from old.base_rating)
+     and exists (select 1 from rosters r where r.id = new.roster_id
+                 and r.rating_scale_upgraded_at > now() - interval '14 days') then
+    raise exception 'Las medias ahora van de 1 a 100. Recargá la página y cargá la media de nuevo.'
+      using errcode = '22023';
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function fulbo_parejo.guard_converted_roster_base_rating() from public, anon, authenticated;
+drop trigger if exists guard_converted_roster_base_rating on fulbo_parejo.players;
+create trigger guard_converted_roster_base_rating
+  before insert or update of base_rating on fulbo_parejo.players
+  for each row execute function fulbo_parejo.guard_converted_roster_base_rating();

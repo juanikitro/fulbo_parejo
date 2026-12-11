@@ -186,13 +186,13 @@ describe('linked player accounts', () => {
       .mockResolvedValueOnce({ data: null, error: null })
       .mockResolvedValueOnce({ data: [{ player_id: 'player-1', status: 'linked', display_name: 'Ana G', invite_expires_at: null }], error: null })
       .mockResolvedValueOnce({ data: [{ player_id: 'player-1', roster_id: 'r', roster_name: 'Jueves', player_name: 'Ana', icon: 'A', color: '#f00' }], error: null })
-      .mockResolvedValueOnce({ data: { player: { id: 'player-1', name: 'Ana', icon: 'A', color: '#f00', learnedRating: '61.5', archived: false }, rosterName: 'Jueves', matches: [] }, error: null })
+      .mockResolvedValueOnce({ data: { player: { id: 'player-1', name: 'Ana', icon: 'A', color: '#f00', levelBandFrom: 60, archived: false }, rosterName: 'Jueves', matches: [], evolution: [] }, error: null })
     expect(await createPlayerLink('player-1')).toEqual({ token: 't', expires_at: '2026-12-14T00:00:00Z' })
     expect(await acceptPlayerLink('t')).toBe('player-1')
     await unlinkPlayerAccount('player-1')
     expect(await listPlayerAccounts('r')).toEqual([{ playerId: 'player-1', status: 'linked', displayName: 'Ana G', inviteExpiresAt: null }])
     expect(await listMyPlayers()).toEqual([{ playerId: 'player-1', rosterId: 'r', rosterName: 'Jueves', playerName: 'Ana', icon: 'A', color: '#f00' }])
-    expect((await loadMyPlayerCard('player-1')).player.learnedRating).toBe(61.5)
+    expect((await loadMyPlayerCard('player-1')).player.levelBandFrom).toBe(60)
     expect(rpc.mock.calls).toEqual([
       ['create_player_link', { p_player_id: 'player-1' }],
       ['accept_player_link', { p_token: 't' }],

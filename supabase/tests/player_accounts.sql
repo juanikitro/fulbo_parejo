@@ -60,6 +60,7 @@ declare
   v_match uuid;
   v_count integer;
   v_text text;
+  v_secret text;
 begin
   -- Two matches with Ana and one without her.
   perform pg_temp.as_user(owner);
@@ -116,7 +117,7 @@ begin
   if (select count(*) from fulbo_parejo.list_my_players()) <> 1
      or (select roster_name from fulbo_parejo.list_my_players()) <> 'Los del jueves' then raise exception 'list_my_players is wrong'; end if;
   v_card := fulbo_parejo.get_my_player_card(ana);
-  if v_card #>> '{player,name}' <> 'Ana' or (v_card #>> '{player,learnedRating}')::numeric is null
+  if v_card #>> '{player,name}' <> 'Ana' or (v_card #>> '{player,levelBandFrom}')::int not in (1, 40, 50, 60, 70, 80, 90)
      or v_card ->> 'rosterName' <> 'Los del jueves' or jsonb_array_length(v_card -> 'matches') <> 2 then
     raise exception 'card is incomplete: %', v_card;
   end if;
@@ -127,11 +128,33 @@ begin
     raise exception 'card leaks other players'' data: %', v_card;
   end if;
   if exists (select 1 from jsonb_array_elements(v_card -> 'matches') m, jsonb_object_keys(m) k
-             where k not in ('id', 'createdAt', 'result', 'goalDifference', 'goals', 'ratingAfter', 'ratingSdAfter', 'offset', 'teammates', 'opponents')) then
+             where k not in ('id', 'createdAt', 'result', 'goalDifference', 'goals', 'teammates', 'opponents')) then
     raise exception 'card match has unexpected keys: %', v_card;
   end if;
+  -- Band only: the player block has no rating or sigma, the evolution is a 0-100 shape.
+  if exists (select 1 from jsonb_object_keys(v_card -> 'player') k
+             where k not in ('id', 'name', 'icon', 'color', 'preferredPosition', 'secondaryPosition', 'levelBandFrom', 'archived'))
+     or exists (select 1 from jsonb_object_keys(v_card) k where k not in ('player', 'rosterName', 'matches', 'evolution')) then
+    raise exception 'card exposes more than the band: %', v_card;
+  end if;
+  if jsonb_array_length(v_card -> 'evolution') <> 2
+     or exists (select 1 from jsonb_array_elements(v_card -> 'evolution') e where jsonb_typeof(e) <> 'number' or e::text !~ '^[0-9]+$' or e::int not between 0 and 100)
+     or (select min(e::int) from jsonb_array_elements(v_card -> 'evolution') e) <> 0
+     or (select max(e::int) from jsonb_array_elements(v_card -> 'evolution') e) <> 100 then
+    raise exception 'evolution is not a normalized shape: %', v_card -> 'evolution';
+  end if;
   v_text := v_card::text;
-  if position('72.5' in v_text) > 0 or position('performance' in v_text) > 0 then raise exception 'card leaks a rating or a vote: %', v_text; end if;
+  if position('72.5' in v_text) > 0 or position('performance' in v_text) > 0 or position('ratingAfter' in v_text) > 0
+     or position('offset' in v_text) > 0 or position('Sd' in v_text) > 0 then raise exception 'card leaks a rating, sigma or a vote: %', v_text; end if;
+  reset role;
+  select string_agg(v, ',') into v_secret from (
+    select learned_rating::text v from fulbo_parejo.players where id = ana
+    union all select rating_after::text from fulbo_parejo.match_participants where player_id = ana and rating_after is not null
+    union all select rating_offset::text from fulbo_parejo.match_participants where player_id = ana and rating_offset <> 0) x;
+  if exists (select 1 from unnest(string_to_array(v_secret, ',')) v where length(v) > 2 and position(v in v_text) > 0) then
+    raise exception 'card contains an exact rating or offset (%): %', v_secret, v_text;
+  end if;
+  perform pg_temp.as_user(linked_one);
   if (select count(*) from jsonb_array_elements(v_card -> 'matches') m, jsonb_array_elements(m -> 'teammates') p where p ->> 'guest' = 'true') <> 1 then
     raise exception 'guest teammate missing: %', v_card;
   end if;
@@ -154,6 +177,19 @@ begin
   perform pg_temp.expect_error(format('select fulbo_parejo.get_my_player_card(%L)', ana), 'No tenés acceso');
   perform pg_temp.expect_error(format('select fulbo_parejo.unlink_player_account(%L)', ana), 'permiso');
   if exists (select 1 from fulbo_parejo.list_my_players()) then raise exception 'unlinked account lists players'; end if;
+
+  -- An outsider cannot shadow player_accounts with a temp table: every SECURITY
+  -- DEFINER function searches pg_temp last.
+  perform pg_temp.as_user(outsider);
+  create temp table player_accounts(player_id uuid, roster_id uuid, user_id uuid, invite_token_hash text,
+    invite_expires_at timestamptz, created_by uuid, created_at timestamptz, linked_at timestamptz);
+  insert into pg_temp.player_accounts(player_id, roster_id, user_id, linked_at) values (beto, roster, outsider::uuid, now());
+  perform pg_temp.expect_error(format('select fulbo_parejo.get_my_player_card(%L)', beto), 'No tenés acceso');
+  if exists (select 1 from fulbo_parejo.list_my_players()) then raise exception 'a temp table shadowed player_accounts in list_my_players'; end if;
+  perform pg_temp.expect_error(format('select fulbo_parejo.unlink_player_account(%L)', beto), 'permiso');
+  drop table pg_temp.player_accounts;
+  reset role;
+  if not exists (select 1 from fulbo_parejo.player_accounts where player_id = beto) then raise exception 'shadow unlink removed the real link'; end if;
 
   -- The linked account can unlink itself; afterwards the card is closed.
   perform pg_temp.as_user(linked_one);

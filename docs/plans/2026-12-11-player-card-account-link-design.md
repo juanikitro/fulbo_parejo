@@ -35,6 +35,8 @@ Three changes that build on each other:
 
 The other order would show a legacy roster with 100-point labels and input limits until the migration runs, so the migration goes first.
 
+**Stale tabs during the rollout.** A tab opened before the migration may still hold a converted roster in 10-point units. Matches are safe: the server ignores the client's scale and replays with 100 points. A new or edited base rating from that tab would be a 1–10 number. The migration therefore adds a trigger (`guard_converted_roster_base_rating`): for 14 days after a roster was converted, a base rating of 10 or less written to it (a new player, or a changed base) is refused with "Las medias ahora van de 1 a 100. Recargá la página y cargá la media de nuevo." A rewrite of an unchanged base passes, rosters never on 10 points are not affected, and the guard is off after the window. A brand-new empty roster is not at risk: the old client already used 100 points for a roster without players. The trade-off: during the window, a DT who really wants a base of 10 or less in a converted roster is refused too.
+
 **Limitation.** A roster where every base and seed was at most 10 on purpose (a 100-point roster of very weak players) is treated as legacy, exactly as the model already treated it. The calibration harness still reads the `scale` field of old exports.
 
 ## 2. Cuenta vinculada (migration `20261211230000_player_accounts.sql`)
@@ -45,7 +47,8 @@ The other order would show a legacy roster with 100-point labels and input limit
 | Access | RLS on and no grants: clients never touch the table. Everything goes through SECURITY DEFINER RPCs. |
 | DT RPCs | `create_player_link(player)` returns a token valid for 3 days (a new link replaces a pending one; a linked player must be unlinked first). `list_player_accounts(roster)` returns status and the account's visible name. `unlink_player_account(player)`. All need `can_write_roster`. |
 | Player RPCs | `accept_player_link(token)` links the signed-in account (reopening the same link is idempotent; another account gets an error). `list_my_players()` and `get_my_player_card(player)` return only players linked to `auth.uid()`. The linked account can also unlink itself. |
-| What the player sees | Own name, identity, positions, own posterior (mean and σ, used for the band and the curve), and own completed matches: date, result, goal difference, own goals, own rating after, and the names and identities of teammates and rivals. Not other players' ratings, votes, roster management or other matches. Performance votes ("cómo jugó") stay with the DT. |
+| What the player sees | Own name, identity, positions, the **lower bound of the level band** (`levelBandFrom`: 1, 40, 50 … 90, never the rating), the evolution as a **0–100 shape** (rating after each match rescaled between its own minimum and maximum), and own completed matches: date, result, goal difference, own goals, and the names and identities of teammates and rivals. No σ, no rating after a match and no offset: offsets carry the DT's performance votes. Not other players' ratings, votes, roster management or other matches. |
+| Function hardening | Every SECURITY DEFINER function of this branch sets `search_path = fulbo_parejo, pg_temp`. Without `pg_temp` last, Postgres searches the caller's temp schema first, and an account could shadow `player_accounts` with a temp table and read another player's card. |
 | Relation with Acceso al Plantel | Independent. Accepting a player link does **not** create roster access. An account that is also a Jugador (acceso) keeps its proposal view and additionally gets Mi ficha. |
 | Archive | `player_accounts` joins the strict backup contract like `match_guests`: timeline generation only, with data and RLS. |
 
@@ -81,7 +84,7 @@ All SQL suites run on a disposable `postgres:17-alpine` with the full migration 
 - [x] **T2** `supabase/tests/player_accounts.sql`:
   - Only managers create links; not for an archived or a foreign player; a Jugador (acceso) or an outsider is refused.
   - Accepting links the account; reopening is idempotent; another account, a second player in the same roster, an expired or a replaced link are refused.
-  - The linked account gets its card (own posterior and two matches, guests as names) and is denied everything else: another player's card, every match table (0 rows), `player_accounts` and `player_rating_events` (permission denied), roster role, catalog, roster access and link management.
+  - The linked account gets its card (band floor, a 0–100 evolution of two points, two matches, guests as names) and is denied everything else: another player's card, every match table (0 rows), `player_accounts` and `player_rating_events` (permission denied), roster role, catalog, roster access and link management.
   - Other people inside the card carry only `id`, `name`, `icon`, `color` (or `guest`); no other player's rating or any vote is in the JSON.
   - Self-unlink, DT unlink, relink, and cascade on player delete. `anon` has no execute grant and no schema usage; RLS on, no table grants.
   - RED: without the migration it fails (`create_player_link` does not exist). It also caught a NULL-comparison hole in `unlink_player_account` that let anyone cancel a pending link; fixed before commit.
@@ -90,11 +93,16 @@ All SQL suites run on a disposable `postgres:17-alpine` with the full migration 
 - [x] **T3** Vitest: band edges, streak, best partner (two shared matches, positive score), card model, share text without the exact rating, sparkline geometry, file name, the card markup (no exact rating), and my own figurita from the RPC card. 274 tests pass; `npm run build` passes.
 - [x] **Browser (demo mode, Orca's browser, 1440×900 and 390×844):** DT player detail with the figurita and the linked/unlinked account section, the share button (downloads `figurita-santi.png` and copies the text where the share sheet is missing), Mi ficha, the squad header link, the 1–100 player form. Keyboard: Tab from the close button reaches Compartir figurita, Reiniciar media and Desvincular cuenta with a visible focus ring; focus stays on the share button while the image is built. No console errors.
   - Found and fixed in the browser: the Ir a planteles text button was squeezed into a 42px icon square (desktop) and overlapped the icons on phones.
+- [x] **Correction (independent verification).**
+  - Temp-table shadowing: `player_accounts.sql` creates `pg_temp.player_accounts` as an outsider with a row for another player; `list_my_players`, `get_my_player_card` and `unlink_player_account` ignore it. RED: with the migration minus `pg_temp`, the test fails ("a temp table shadowed player_accounts in list_my_players").
+  - Band only: the card's keys are whitelisted (no `learnedRating`, `ratingSd`, `ratingAfter`, `ratingSdAfter`, `offset`); the evolution is integers 0–100 with min 0 and max 100; no exact learned rating, rating after or offset of the player appears in the JSON. RED on the previous migration.
+  - Rollout guard: `hundred_point_scale.sql` section 9 (refused insert and edit of a 1–10 base in a converted roster; 100-point values, unchanged bases, never-converted rosters and the end of the window pass). RED before the trigger.
+  - All 9 SQL suites pass on the full chain (the scale migration applied twice); backup/restore/migrate 37 OK; Vitest 276; build. `test_migrations_ready.py` fails one web-gate fixture in a `python:3.12-slim` container, identically on `main` (environment, not this change).
 - [ ] The design-taste-frontend finish gate was not run (the task forbids its headless browser); the visual check was the browser pass above.
 
 ## Limitations
 
 - The DT figurita shows the full history and chemistry the DT already sees; the linked player's figurita is computed from their own card, so both show the same band, streak and partner.
-- `get_my_player_card` returns the player's own exact numbers (posterior and per-match rating) so the evolution can be drawn; the UI never prints them, but the player could read them from the RPC response. They are the player's own data.
+- The linked player's figurita and the DT's show the same band, streak and partner; the curve has the same shape (the player's is rescaled to 0–100).
 - Demo mode: linking, accepting and unlinking answer "No disponible en modo demo"; Santi is pre-linked to the demo account. The demo Historial tab stays empty (only player history and chemistry use the demo matches).
 - `ledger-checks.mjs` was not run (above).

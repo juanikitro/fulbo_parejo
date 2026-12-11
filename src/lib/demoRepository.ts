@@ -2,6 +2,7 @@ import { demoMatches, demoMatchResult } from '../data/demoMatches'
 import { demoPlayers } from '../data/demoPlayers'
 import { assessmentSd, defaultPriorSd } from '../domain/initialRating'
 import { previewAssessment } from '../domain/ratingAssessment'
+import { normalizedEvolution, ratingBandFrom } from '../domain/playerCard'
 import { RATING_SCALE } from '../domain/elo'
 import type { Player, Position } from '../domain/types'
 import type { ChemistryMatch } from '../domain/chemistry'
@@ -157,15 +158,15 @@ export function createDemoRepository(storage: DemoStorage = browserStorage()) {
       const people = (ids: readonly string[]) => ids.flatMap((id) => { const entry = byId.get(id); return entry ? [{ id, name: entry.name, icon: entry.icon, color: entry.color }] : [] })
       const history = new Map(demoPlayerHistory(player).map((entry) => [entry.id, entry]))
       return {
-        player: { id: player.id, name: player.name, icon: player.icon, color: player.color, preferredPosition: player.preferredPosition, secondaryPosition: player.secondaryPosition, learnedRating: player.learnedRating, ratingSd: player.ratingSd, archived: Boolean(player.archived) },
+        player: { id: player.id, name: player.name, icon: player.icon, color: player.color, preferredPosition: player.preferredPosition, secondaryPosition: player.secondaryPosition, levelBandFrom: ratingBandFrom(player.learnedRating), archived: Boolean(player.archived) },
         rosterName: roster.name,
         matches: demoMatches.filter((match) => history.has(match.id)).map((match) => {
           const entry = history.get(match.id)!
           const mine = match.teams[0].includes(player.id) ? 0 : 1
           return { id: match.id, createdAt: match.createdAt, result: entry.result, goalDifference: match.goalDifference, goals: entry.goals ?? null,
-            ratingAfter: entry.ratingAfter, ratingSdAfter: entry.ratingSdAfter, offset: entry.offset,
             teammates: people(match.teams[mine].filter((id) => id !== player.id)), opponents: people(match.teams[1 - mine]) }
         }),
+        evolution: normalizedEvolution(demoMatches.flatMap((match) => history.get(match.id)?.ratingAfter ?? [])),
       }
     },
     createPlayerLink: unavailable,

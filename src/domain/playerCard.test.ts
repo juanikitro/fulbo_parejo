@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { chemistryPairsFromHistory } from './chemistry'
-import { bestPartner, buildPlayerCard, currentStreak, formatStreak, ratingBand } from './playerCard'
+import { bestPartner, buildPlayerCard, currentStreak, formatStreak, normalizedEvolution, ratingBand, ratingBandFrom } from './playerCard'
 
 const entry = (id: string, day: number, result: 'win' | 'loss' | 'draw', ratingAfter: number | null = null) =>
   ({ id, createdAt: `2026-11-${String(day).padStart(2, '0')}T21:00:00Z`, result, ratingAfter })
@@ -66,5 +66,18 @@ describe('buildPlayerCard', () => {
       record: { win: 2, draw: 1, loss: 0 }, streak: { result: 'win', count: 2 }, partner: { name: 'Beto', matches: 2 },
       evolution: [61.5, 64, 66.4],
     })
+  })
+})
+
+describe('band floor and normalized evolution (what a linked player receives)', () => {
+  it('keeps only the lower bound of the band', () => {
+    expect([12, 39.9, 40, 66.4, 79.99, 95, 100].map(ratingBandFrom)).toEqual([1, 1, 40, 60, 70, 90, 90])
+    expect(ratingBand(ratingBandFrom(66.4))).toEqual(ratingBand(66.4))
+  })
+
+  it('rescales the evolution to 0-100 between its own min and max', () => {
+    expect(normalizedEvolution([61.5, 64, 66.5])).toEqual([0, 50, 100])
+    expect(normalizedEvolution([64, 64])).toEqual([50, 50])
+    expect(normalizedEvolution([])).toEqual([])
   })
 })

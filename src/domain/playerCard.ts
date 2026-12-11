@@ -23,6 +23,19 @@ export function ratingBand(rating: number): RatingBand {
   return { label, range: `${from}–${to}`, tier: bands.length - 1 - index }
 }
 
+/** Lower bound of the rating's band (1, 40, 50 ... 90): all a linked player receives. */
+export function ratingBandFrom(rating: number) {
+  const band = ratingBand(rating)
+  return Number(band.range.split('–')[0])
+}
+
+/** The evolution as a 0-100 shape between its own min and max, like get_my_player_card. */
+export function normalizedEvolution(values: readonly number[]) {
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  return values.map((value) => max === min ? 50 : Math.round(((value - min) / (max - min)) * 100))
+}
+
 type Result = 'win' | 'loss' | 'draw'
 type DatedResult = { createdAt: string; result: Result }
 export type Streak = { result: Result; count: number }

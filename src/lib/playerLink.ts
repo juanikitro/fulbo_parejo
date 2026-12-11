@@ -1,7 +1,6 @@
 import { chemistryPairsFromHistory, type ChemistryMatch } from '../domain/chemistry'
 import { buildPlayerCard, type PlayerCardModel } from '../domain/playerCard'
 import type { Position } from '../domain/types'
-import type { PlayerMatchHistoryEntry } from './repository'
 
 /** Link state of one roster player, as the DT sees it. */
 export type PlayerAccountStatus = {
@@ -23,17 +22,18 @@ export type MyPlayerMatch = {
   result: 'win' | 'loss' | 'draw'
   goalDifference: number | null
   goals: number | null
-  ratingAfter: number | null
-  ratingSdAfter: number | null
-  offset: number
   teammates: CardPerson[]
   opponents: CardPerson[]
 }
 
+/** What a linked player receives: the band, never the rating, sigma or offsets. */
 export type MyPlayerCard = {
-  player: { id: string; name: string; icon: string; color: string; preferredPosition?: Position; secondaryPosition?: Position; learnedRating: number; ratingSd?: number; archived: boolean }
+  /** levelBandFrom: lower bound of the level band (1, 40, 50 ... 90). */
+  player: { id: string; name: string; icon: string; color: string; preferredPosition?: Position; secondaryPosition?: Position; levelBandFrom: number; archived: boolean }
   rosterName: string
   matches: MyPlayerMatch[]
+  /** Rating after each match rescaled to 0-100 between its own min and max: only the shape. */
+  evolution: number[]
 }
 
 const PARAM = 'ficha'
@@ -96,26 +96,19 @@ export function parseMyPlayerCard(value: unknown): MyPlayerCard {
       id: text(player.id), name: text(player.name), icon: text(player.icon, '⚽'), color: text(player.color, '#000000'),
       preferredPosition: (player.preferredPosition as Position | null) ?? undefined,
       secondaryPosition: (player.secondaryPosition as Position | null) ?? undefined,
-      learnedRating: Number(player.learnedRating),
-      ratingSd: num(player.ratingSd) ?? undefined,
+      levelBandFrom: num(player.levelBandFrom) ?? 1,
       archived: player.archived === true,
     },
     rosterName: text(root.rosterName, 'Plantel'),
     matches: matches.filter((match) => results.has(match.result as string)).map((match) => ({
       id: text(match.id), createdAt: text(match.createdAt), result: match.result as MyPlayerMatch['result'],
-      goalDifference: num(match.goalDifference), goals: num(match.goals), ratingAfter: num(match.ratingAfter),
-      ratingSdAfter: num(match.ratingSdAfter), offset: num(match.offset) ?? 0,
+      goalDifference: num(match.goalDifference), goals: num(match.goals),
       teammates: Array.isArray(match.teammates) ? match.teammates.map(person) : [],
       opponents: Array.isArray(match.opponents) ? match.opponents.map(person) : [],
     })),
+    evolution: Array.isArray(root.evolution) ? root.evolution.map(Number).filter(Number.isFinite) : [],
   }
 }
-
-/** The card's matches in the shape the player statistics already use (votes stay with the DT). */
-export const cardHistory = (card: MyPlayerCard): PlayerMatchHistoryEntry[] => card.matches.map((match) => ({
-  id: match.id, createdAt: match.createdAt, result: match.result, goalDifference: match.goalDifference, offset: match.offset,
-  performanceRating: 0, goals: match.goals, ratingAfter: match.ratingAfter, ratingSdAfter: match.ratingSdAfter,
-}))
 
 /** My matches as chemistry input: my team first. Guests never get chemistry. */
 export const cardChemistryMatches = (card: MyPlayerCard): ChemistryMatch[] => card.matches.map((match) => ({
@@ -128,8 +121,10 @@ export const cardChemistryMatches = (card: MyPlayerCard): ChemistryMatch[] => ca
 export function myPlayerCardModel(card: MyPlayerCard): PlayerCardModel {
   const names = new Map(card.matches.flatMap(({ teammates, opponents }) =>
     [...teammates, ...opponents].flatMap(({ id, name, guest }) => !guest && id ? [[id, name] as const] : [])))
-  return buildPlayerCard({
-    player: card.player, rosterName: card.rosterName, history: card.matches,
+  const model = buildPlayerCard({
+    player: { ...card.player, learnedRating: card.player.levelBandFrom }, rosterName: card.rosterName,
+    history: card.matches.map(({ createdAt, result }) => ({ createdAt, result, ratingAfter: null })),
     chemistry: chemistryPairsFromHistory(cardChemistryMatches(card)), names,
   })
+  return { ...model, evolution: card.evolution }
 }

@@ -72,8 +72,13 @@ describe('demo repository', () => {
     const card = await demo.loadMyPlayerCard(DEMO_LINKED_PLAYER_ID)
     expect(card.matches.length).toBeGreaterThan(3)
     expect(card.matches.every((match) => match.teammates.every((person) => !('learnedRating' in person)))).toBe(true)
-    // The last point of the evolution is the current mean.
-    expect(card.matches.at(-1)!.ratingAfter).toBeCloseTo(card.player.learnedRating, 2)
+    // Like the server: the band floor and a 0-100 evolution shape, never the rating.
+    expect(card.player).not.toHaveProperty('learnedRating')
+    expect([1, 40, 50, 60, 70, 80, 90]).toContain(card.player.levelBandFrom)
+    expect(card.evolution).toHaveLength(card.matches.length)
+    expect(Math.min(...card.evolution)).toBe(0)
+    expect(Math.max(...card.evolution)).toBe(100)
+    expect(card.matches.every((match) => !('ratingAfter' in match) && !('offset' in match))).toBe(true)
     await expect(demo.loadMyPlayerCard('1')).rejects.toThrow('No tenés acceso')
     await expect(demo.createPlayerLink('1')).rejects.toThrow('modo demo')
     expect(await demo.listPlayerAccounts(DEMO_ROSTER_ID)).toEqual([expect.objectContaining({ playerId: DEMO_LINKED_PLAYER_ID, status: 'linked' })])
