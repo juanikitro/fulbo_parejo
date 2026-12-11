@@ -1,3 +1,4 @@
+import { useBackLayer } from '../lib/backStack'
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 
 export function RosterDialog({ labelledBy, describedBy, onCancel, className, children }: {
@@ -8,6 +9,7 @@ export function RosterDialog({ labelledBy, describedBy, onCancel, className, chi
   children: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  useBackLayer(() => { onCancel?.() }, Boolean(onCancel))
 
   useLayoutEffect(() => {
     const element = dialog.current
@@ -70,7 +72,7 @@ export default function RosterNameEditor({ title, initialName = '', inline = fal
       </div>
       <label className="field-label">
         Nombre del plantel
-        <input autoFocus={inline} data-roster-initial-focus placeholder="Ej. Fútbol de los lunes" value={name} disabled={saving}
+        <input autoFocus={inline} data-roster-initial-focus autoComplete="off" autoCapitalize="sentences" enterKeyHint="done" placeholder="Ej. Fútbol de los lunes" value={name} disabled={saving}
           aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}
           onChange={(event) => { setName(event.target.value); setError(null) }} />
       </label>

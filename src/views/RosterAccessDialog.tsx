@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { useSheet } from '../lib/sheetGestures'
 import type { RosterAccessEntry, RosterRole } from '../lib/rosterAccess'
 
 type RosterAccessDialogProps = {
@@ -23,6 +24,7 @@ export default function RosterAccessDialog({ actorRole, entries, loading, loadEr
   const owner = entries.find((entry) => entry.role === 'owner')
   const members = entries.filter((entry) => entry.role !== 'owner')
   const busy = loading || inviting || Boolean(actionUserId)
+  useSheet(() => busy ? false : onClose(), dialogRef)
   onCloseRef.current = onClose
 
   useEffect(() => {
@@ -46,6 +48,7 @@ export default function RosterAccessDialog({ actorRole, entries, loading, loadEr
 
   return <div className="modal-backdrop" onMouseDown={onClose}>
     <section className="result-modal roster-access-dialog" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="roster-access-title" aria-busy={busy} onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepFocusInDialog}>
+      <div className="sheet-grab" aria-hidden="true" />
       <div className="form-heading"><div><p className="eyebrow">ACCESO AL PLANTEL</p><h2 id="roster-access-title">Acceso al plantel</h2></div><button ref={closeButtonRef} type="button" aria-label="Cerrar acceso al plantel" disabled={busy} onClick={onClose}>×</button></div>
       {loading ? <p className="muted" role="status">Cargando personas con acceso…</p> : loadError ? <p className="detail-error" role="alert">{loadError}</p> : <div className="roster-access-content"><section><h3>Propietario</h3>{owner ? <p className="roster-access-person"><strong>{owner.displayName}</strong><small>Propietario</small></p> : <p className="muted">No se pudo identificar a la persona propietaria.</p>}</section><section><h3>Accesos</h3>{members.length ? <ul className="roster-access-list">{members.map((member) => <li className="roster-access-person" key={member.userId}><div><strong>{member.displayName}</strong><small>{member.role === 'technical' ? 'Cuerpo técnico' : 'Jugador'}</small></div>{actorRole === 'owner' && <div className="roster-access-actions"><button type="button" disabled={busy} onClick={() => onChangeRole(member, member.role === 'technical' ? 'player' : 'technical')}>{member.role === 'technical' ? 'Hacer jugador' : 'Hacer técnico'}</button>{member.role === 'technical' && <button type="button" disabled={busy} onClick={() => onTransfer(member)}>Transferir</button>}<button type="button" disabled={busy} onClick={() => onRemove(member)}>Quitar</button></div>}</li>)}</ul> : <p className="muted">Todavía no hay personas con acceso al plantel.</p>}</section></div>}
       {inviteError && <p className="detail-error" role="alert">{inviteError}</p>}

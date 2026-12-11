@@ -4,6 +4,7 @@ import { certaintyLabel } from '../domain/initialRating'
 import { inferRatingScale } from '../domain/elo'
 import type { Player } from '../domain/types'
 import type { PlayerMatchHistoryEntry } from '../lib/repository'
+import { useSheet } from '../lib/sheetGestures'
 import { PlayerStatistics } from './Statistics'
 
 type PlayerDetailProps = {
@@ -21,6 +22,7 @@ const fmt = (value: number) => value.toFixed(2)
 
 export default function PlayerDetail({ player, history, loading, error, saving, onClose, onReset, chemistryPanel }: PlayerDetailProps) {
   const closeButton = useRef<HTMLButtonElement>(null)
+  const sheet = useSheet<HTMLElement>(onClose)
   useEffect(() => {
     const opener = document.activeElement
     closeButton.current?.focus()
@@ -28,7 +30,7 @@ export default function PlayerDetail({ player, history, loading, error, saving, 
   }, [])
 
   return <div className="modal-backdrop" onMouseDown={onClose}>
-    <section className="result-modal player-detail-modal" role="dialog" aria-modal="true" aria-labelledby="player-detail-title"
+    <section ref={sheet} className="result-modal player-detail-modal" role="dialog" aria-modal="true" aria-labelledby="player-detail-title"
       onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.key === 'Escape') { event.stopPropagation(); onClose(); return }
         if (event.key !== 'Tab') return
@@ -41,6 +43,7 @@ export default function PlayerDetail({ player, history, loading, error, saving, 
           target.focus()
         }
       }}>
+      <div className="sheet-grab" aria-hidden="true" />
       <div className="form-heading">
         <div><p className="eyebrow">FICHA DEL JUGADOR</p><h2 id="player-detail-title">{player.name}</h2></div>
         <button ref={closeButton} type="button" aria-label="Cerrar" onClick={onClose}>×</button>

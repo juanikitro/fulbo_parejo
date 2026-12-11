@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useBackLayer } from '../lib/backStack'
 import {
   deferInstallPrompt, installInstructions, isAppleMobile, isInstallPromptDeferred,
   isInstalledApp, promptForInstall, shouldRemindToInstall, standaloneDisplayMode,
@@ -78,6 +79,8 @@ export default function InstallPrompt({ onDismiss }: { onDismiss: () => void }) 
     opener.current?.focus()
     onDismiss()
   }
+
+  useBackLayer(dismiss)
 
   const install = async () => {
     const outcome = await promptForInstall()

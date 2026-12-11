@@ -10,6 +10,10 @@ import { planGuestMatch as defaultGuestMatchPlanner, projectDraftShare } from '.
 import { addMatchGuest, canRecordMatchProposal, createGuestMatchProposal, type GuestMatchPlanner, type GuestMatchProposal, type MatchGuest } from './domain/matchGuests'
 import { describeMatchProposal } from './domain/matchmakingExplanation'
 import { noTeamAssignments, swapDraftPlayers, TeamAssignmentError, type DraftTeam, type TeamAssignments } from './domain/teamAssignments'
+import { openModalDialog, useBackLayer, useTabHistory } from './lib/backStack'
+import { useSheet } from './lib/sheetGestures'
+import { useConfirm } from './views/ConfirmSheet'
+import { GoalStepper } from './views/GoalStepper'
 import { TeamAssignmentControls } from './views/TeamAssignmentControls'
 import { CallupGroupChips } from './views/CallupGroupChips'
 import HistorySubstitutions from './views/HistorySubstitutions'
@@ -44,6 +48,7 @@ const LandingPage = lazy(() => import('./views/LandingPage'))
 const AdminPage = lazy(() => import('./views/AdminPage'))
 
 type Tab = 'squad' | 'match' | 'history'
+const isTab = (value: unknown): value is Tab => value === 'squad' || value === 'match' || value === 'history'
 type ThemePreference = 'system' | 'light' | 'dark'
 
 const themeStorageKey = 'fulbo-parejo-theme-preference'
@@ -103,8 +108,8 @@ function TabLoader({ label = 'Cargando…', panel = false }: { label?: string; p
   return <section className={`${panel ? 'panel ' : ''}tab-loader`} role="status" aria-live="polite"><span aria-hidden="true">⚽</span><p>{label}</p></section>
 }
 
-function NoticeToast({ message, onClose }: { message: string; onClose: () => void }) {
-  return <aside className="notice-toast" role="status" aria-live="polite"><span className="notice-toast-icon" aria-hidden="true">✦</span><p>{message}</p><button type="button" aria-label="Cerrar notificación" onClick={onClose}>×</button></aside>
+function NoticeToast({ message, onClose, action }: { message: string; onClose: () => void; action?: { label: string; onAction: () => void } }) {
+  return <aside className="notice-toast" role="status" aria-live="polite"><span className="notice-toast-icon" aria-hidden="true">✦</span><p>{message}</p>{action && <button type="button" className="notice-toast-action" onClick={action.onAction}>{action.label}</button>}<button type="button" aria-label="Cerrar notificación" onClick={onClose}>×</button></aside>
 }
 
 const priorModes: { value: PriorMode; label: string }[] = [{ value: 'number', label: 'Número' }, { value: 'compare', label: 'Comparar' }, { value: 'votes', label: 'Votos' }]
@@ -144,7 +149,7 @@ function InitialRatingSection({ draft, players, scale, rosterMean, onChange }: {
       {priorModes.map(({ value, label }, index) => <button type="button" role="radio" id={`prior-mode-${value}`} aria-checked={draft.priorMode === value} tabIndex={draft.priorMode === value ? 0 : -1} className={draft.priorMode === value ? 'selected' : ''} key={value} onKeyDown={(event) => moveMode(event, index)} onClick={() => onChange({ ...draft, priorMode: value })}>{label}</button>)}
     </div>
     {draft.priorMode === 'number' && <>
-      <label className="field-label">Media estimada<input type="number" inputMode="decimal" min="0" max={scale} step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
+      <label className="field-label">Media estimada<input type="number" inputMode="decimal" enterKeyHint="done" min="0" max={scale} step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
       <div className="chip-row" role="radiogroup" aria-label="Qué tan seguro estás">{confidenceLevels.map(({ value, label }) => <button type="button" role="radio" aria-checked={draft.confidence === value} className={draft.confidence === value ? 'selected' : ''} key={value} onClick={() => onChange({ ...draft, confidence: value })}>{label}</button>)}</div>
     </>}
     {draft.priorMode === 'compare' && <>
@@ -155,7 +160,7 @@ function InitialRatingSection({ draft, players, scale, rosterMean, onChange }: {
     </>}
     {draft.priorMode === 'votes' && <>
       <p className="muted">Sumá la media que le pondría cada persona. Con más votos, la estimación es más firme.</p>
-      <div className="vote-entry"><input type="number" inputMode="decimal" min="0" max={scale} step="any" aria-label="Voto de una persona" placeholder={scale === 10 ? "Ej. 6,5" : "Ej. 65"} value={draft.voteInput} onChange={(event) => onChange({ ...draft, voteInput: event.target.value })} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addVote() } }} /><button type="button" className="cancel-button" onClick={addVote}>Sumar voto</button></div>
+      <div className="vote-entry"><input type="number" inputMode="decimal" min="0" max={scale} step="any" aria-label="Voto de una persona" enterKeyHint="done" placeholder={scale === 10 ? "Ej. 6,5" : "Ej. 65"} value={draft.voteInput} onChange={(event) => onChange({ ...draft, voteInput: event.target.value })} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addVote() } }} /><button type="button" className="cancel-button" onClick={addVote}>Sumar voto</button></div>
       {draft.votes.length > 0 && <ul className="chip-row vote-list" aria-label="Votos cargados">{draft.votes.map((vote, index) => <li key={`${index}-${vote}`}><button type="button" className="vote-chip" aria-label={`Quitar voto ${vote}`} onClick={() => onChange({ ...draft, votes: draft.votes.filter((_, at) => at !== index) })}>{decimal(Number(vote))} ×</button></li>)}</ul>}
     </>}
     <div className="prior-result" role="status" aria-live="polite">
@@ -191,12 +196,14 @@ function PlayerEditor({
   const scale = players.length ? inferRatingScale(players) : 100
   const rosterMean = players.length ? players.reduce((sum, player) => sum + player.learnedRating, 0) / players.length : scale / 2
   const previewMean = editingPlayer ? parseInitialRating(draft.baseRating) : resolvePrior({ mode: draft.priorMode, value: parseInitialRating(draft.baseRating), confidence: draft.confidence, above: draft.anchorAbove ? players.find(({ id }) => id === draft.anchorAbove)?.learnedRating : undefined, below: draft.anchorBelow ? players.find(({ id }) => id === draft.anchorBelow)?.learnedRating : undefined, votes: draft.votes.map(Number) }, rosterMean, scale)?.mean ?? null
+  const sheet = useSheet<HTMLFormElement>(onClose)
   return <div className="modal-backdrop" onMouseDown={onClose}>
-    <form className="player-form player-modal" role="dialog" aria-modal="true" aria-labelledby="player-editor-title" onMouseDown={(event) => event.stopPropagation()} onSubmit={onSubmit}>
+    <form ref={sheet} className="player-form player-modal" role="dialog" aria-modal="true" aria-labelledby="player-editor-title" onMouseDown={(event) => event.stopPropagation()} onSubmit={onSubmit}>
+      <div className="sheet-grab" aria-hidden="true" />
       <div className="form-heading"><div><p className="eyebrow">{editingPlayer ? 'EDITAR JUGADOR' : 'NUEVO JUGADOR'}</p><h2 id="player-editor-title">{editingPlayer ? editingPlayer.name : 'Sumá al plantel'}</h2></div><button type="button" aria-label="Cerrar" onClick={onClose}>×</button></div>
-      <label className="field-label">🧑 Nombre<input autoFocus placeholder="Ej. Juan" value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} /></label>
+      <label className="field-label">🧑 Nombre<input autoFocus autoComplete="off" autoCapitalize="words" enterKeyHint="next" placeholder="Ej. Juan" value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} /></label>
       {editingPlayer
-        ? <label className="field-label">⭐ Media inicial<input type="number" min="0" max="100" step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
+        ? <label className="field-label">⭐ Media inicial<input type="number" inputMode="decimal" enterKeyHint="done" min="0" max="100" step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
         : <InitialRatingSection draft={draft} players={players} scale={scale} rosterMean={rosterMean} onChange={onChange} />}
       <fieldset className="picker-field"><legend>⚽ Posición preferida</legend><PositionPicker label="Posición preferida" value={draft.preferredPosition as Position | ''} onChange={changePrimary} /></fieldset>
       <fieldset className="picker-field"><legend>Posición secundaria <small>Opcional</small></legend><PositionPicker label="Posición secundaria" value={draft.secondaryPosition as Position | ''} excluded={draft.preferredPosition as Position || undefined} onChange={(position) => onChange({ ...draft, secondaryPosition: position })} /></fieldset>
@@ -212,7 +219,7 @@ function MatchmakingExplanationControl({ proposal, manuallyAdjusted }: { proposa
   const dialog = useRef<HTMLDialogElement>(null)
   const { summary, criteria } = describeMatchProposal(proposal, { manuallyAdjusted })
   return <>
-    <button type="button" className="balance-explanation-trigger" aria-label={`Explicar el armado: diferencia ${fmt(proposal.balanceGap)}`} aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>Δ {fmt(proposal.balanceGap)}</button>
+    <button type="button" className="balance-explanation-trigger" aria-label={`Explicar el armado: diferencia ${fmt(proposal.balanceGap)}`} aria-haspopup="dialog" onClick={() => { if (dialog.current && !dialog.current.open) openModalDialog(dialog.current) }}>Δ {fmt(proposal.balanceGap)}</button>
     <dialog ref={dialog} className="result-modal balance-explanation-dialog" aria-labelledby="balance-explanation-title" onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close() }}>
       <div className="form-heading"><div><p className="eyebrow">ARMADO</p><h2 id="balance-explanation-title">Cómo quedaron los equipos</h2></div><form method="dialog"><button type="submit" aria-label="Cerrar" autoFocus>×</button></form></div>
       <p>{summary}</p>
@@ -238,21 +245,25 @@ export function ResultEditor({ result, goalDifference, saving, participants, per
   onResultChange?: (result: RecordedResult) => void
 }) {
   const resultLabel = result === 'teamOne' ? '🏳️ Ganó Claro' : result === 'teamTwo' ? '🌑 Ganó Oscuro' : '🤝 Empate'
+  const sheet = useSheet<HTMLElement>(onClose)
   return <div className="modal-backdrop" onMouseDown={onClose}>
-    <section className="result-modal" role="dialog" aria-modal="true" aria-labelledby="result-editor-title" onMouseDown={(event) => event.stopPropagation()}>
+    <section ref={sheet} className="result-modal" role="dialog" aria-modal="true" aria-labelledby="result-editor-title" onMouseDown={(event) => event.stopPropagation()}>
+      <div className="sheet-grab" aria-hidden="true" />
       <div className="form-heading"><div><p className="eyebrow">3 · RESULTADO</p><h2 id="result-editor-title">Registrar partido</h2></div><button type="button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       {onResultChange ? <div className="modal-result-actions"><button type="button" className={result === 'teamOne' ? 'selected orange-result' : 'orange-result'} onClick={() => onResultChange('teamOne')}>Ganó Claro</button><button type="button" className={result === 'draw' ? 'selected draw-result' : 'draw-result'} onClick={() => onResultChange('draw')}>Empate</button><button type="button" className={result === 'teamTwo' ? 'selected blue-result' : 'blue-result'} onClick={() => onResultChange('teamTwo')}>Ganó Oscuro</button></div> : <p className="result-choice">{resultLabel}</p>}
-      <label className="field-label" htmlFor="goal-difference">🥅 Diferencia de goles <small>opcional</small><input id="goal-difference" type="number" min="0" step="1" placeholder="Ej. 2" value={goalDifference} onChange={(event) => onGoalDifferenceChange(event.target.value)} /></label>
+      <label className="field-label" htmlFor="goal-difference">🥅 Diferencia de goles <small>opcional</small><input id="goal-difference" type="number" inputMode="numeric" enterKeyHint="done" min="0" step="1" placeholder="Ej. 2" value={goalDifference} onChange={(event) => onGoalDifferenceChange(event.target.value)} /></label>
       {substitutions}
-      <fieldset className="performance-field"><legend>⭐ ¿Cómo jugó cada uno?</legend><p>Normal está seleccionado por defecto.</p><div className="performance-list">{participants.map((player) => { if (player.kind === 'guest') return <div className="performance-player guest-performance-player" key={player.id}><span style={{ backgroundColor: player.color }}>{player.icon}</span><div className="performance-name"><strong>{player.name}</strong><small>Invitado</small></div><label className="player-goals-field">Goles <small>opcional</small><input type="number" min="0" step="1" max="2147483647" aria-label={`Goles de ${player.name}`} value={goalDrafts.get(player.id) ?? ''} onChange={(event) => onPlayerGoalsChange(player.id, event.target.value)} /></label></div>; const rating = performanceRatings.get(player.id) ?? 0; return <div className="performance-player" key={player.id}><span style={{ backgroundColor: player.color }}>{player.icon}</span><div className="performance-name"><strong>{player.name}</strong><small>{performanceLevels.find((level) => level.value === rating)!.label}</small></div><div className="performance-options" role="group" aria-label={`Cómo jugó ${player.name}`}>{performanceLevels.map(({ value, label }) => <button type="button" aria-label={`${player.name}: ${label}`} aria-pressed={rating === value} className={`performance-option performance-${value + 2}${rating === value ? ' selected' : ''}`} key={value} title={label} onClick={() => onPerformanceChange(player.id, value)}>{performanceSymbols[value]}</button>)}</div><label className="player-goals-field">Goles <small>opcional</small><input type="number" min="0" step="1" max="2147483647" aria-label={`Goles de ${player.name}`} value={goalDrafts.get(player.id) ?? existingGoals?.get(player.id) ?? ''} onChange={(event) => onPlayerGoalsChange(player.id, event.target.value)} /></label></div>})}</div></fieldset>
+      <fieldset className="performance-field"><legend>⭐ ¿Cómo jugó cada uno?</legend><p>Normal está seleccionado por defecto.</p><div className="performance-list">{participants.map((player) => { if (player.kind === 'guest') return <div className="performance-player guest-performance-player" key={player.id}><span style={{ backgroundColor: player.color }}>{player.icon}</span><div className="performance-name"><strong>{player.name}</strong><small>Invitado</small></div><GoalStepper name={player.name} value={goalDrafts.get(player.id) ?? ''} onChange={(value) => onPlayerGoalsChange(player.id, value)} /></div>; const rating = performanceRatings.get(player.id) ?? 0; return <div className="performance-player" key={player.id}><span style={{ backgroundColor: player.color }}>{player.icon}</span><div className="performance-name"><strong>{player.name}</strong><small>{performanceLevels.find((level) => level.value === rating)!.label}</small></div><div className="performance-options" role="group" aria-label={`Cómo jugó ${player.name}`}>{performanceLevels.map(({ value, label }) => <button type="button" aria-label={`${player.name}: ${label}`} aria-pressed={rating === value} className={`performance-option performance-${value + 2}${rating === value ? ' selected' : ''}`} key={value} title={label} onClick={() => onPerformanceChange(player.id, value)}>{performanceSymbols[value]}</button>)}</div><GoalStepper name={player.name} value={String(goalDrafts.get(player.id) ?? existingGoals?.get(player.id) ?? '')} onChange={(value) => onPlayerGoalsChange(player.id, value)} /></div>})}</div></fieldset>
       <div className="modal-actions"><button type="button" className="cancel-button" onClick={onClose}>Cancelar</button><button className="save-player" disabled={saving} onClick={onSave}>Guardar resultado ✓</button></div>
     </section>
   </div>
 }
 
 function RatingInfo({ onClose }: { onClose: () => void }) {
+  const sheet = useSheet<HTMLElement>(onClose)
   return <div className="modal-backdrop" onMouseDown={onClose}>
-    <section className="result-modal rating-info-modal" role="dialog" aria-modal="true" aria-labelledby="rating-info-title" onMouseDown={(event) => event.stopPropagation()}>
+    <section ref={sheet} className="result-modal rating-info-modal" role="dialog" aria-modal="true" aria-labelledby="rating-info-title" onMouseDown={(event) => event.stopPropagation()}>
+      <div className="sheet-grab" aria-hidden="true" />
       <div className="form-heading"><div><p className="eyebrow">GUÍA DEL SISTEMA</p><h2 id="rating-info-title">Cómo funciona Fulbo Parejo</h2></div><button type="button" aria-label="Cerrar" onClick={onClose}>×</button></div>
       <div className="rating-info-content">
         <section><h3>La media y su incertidumbre</h3><p>Cada jugador tiene una <strong>media</strong> (cuánto se estima que rinde) y una <strong>incertidumbre</strong> (cuán segura es esa estimación). Los jugadores nuevos arrancan con mucha incertidumbre; los habituales, con poca.</p><p>La <strong>media inicial</strong> es el punto de partida y pesa cada vez menos a medida que se acumulan partidos. La media que usa Nuevo partido para equilibrar los equipos es la media actual.</p></section>
@@ -393,6 +404,7 @@ function TeamSwapDialog({ teams, manual, selection, assignments, onClose, onSele
   onSelect: (id: string, team: MatchSide) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  useBackLayer(onClose)
   useEffect(() => {
     const element = dialog.current!
     element.showModal()
@@ -524,6 +536,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
 }) {
   const installPrompt = useInstallPrompt(userId)
   const [tab, setTab] = useState<Tab>('match')
+  const navigateTab = useTabHistory(tab, setTab, isTab, 'match')
+  const { confirm, confirmSheet } = useConfirm()
   const [rosterLoading, setRosterLoading] = useState(true)
   const [rosterId, setRosterId] = useState<string | null>(null)
   const [rosters, setRosters] = useState<RosterSummary[]>([])
@@ -582,6 +596,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const detailRequest = useRef(0)
   const [ratingInfoOpen, setRatingInfoOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [undo, setUndo] = useState<{ message: string; onUndo: () => void } | null>(null)
   const [message, setMessage] = useState<string | null>(() => supabase ? null : 'Modo demo: sin login, los cambios quedan sólo en este navegador.')
 
   const canManageRatings = rosterRole === 'owner' || rosterRole === 'technical'
@@ -604,7 +619,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     setHistoryLoadingMore(false); setEditorOpen(false); setEditingPlayer(null); setDraft(blankDraft)
     setFixedAssignments(noTeamAssignments); setAssignmentError(null)
     setRosterSwitchTarget(null); setRosterLoading(true); setAccessOpen(false); setAccessEntries([]); setAccessLoadError(null); setAccessActionError(null)
-    setEditingHistory(null); setHistorySubstitutionDrafts(new Map()); setRatingInfoOpen(false); setTab('match'); setSaving(false)
+    setEditingHistory(null); setHistorySubstitutionDrafts(new Map()); setRatingInfoOpen(false); setTab('match'); setSaving(false); setUndo(null)
   }, [closePlayerDetail, discardProposal])
 
   useEffect(() => {
@@ -612,6 +627,12 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     const timeout = window.setTimeout(() => setMessage(null), 5000)
     return () => window.clearTimeout(timeout)
   }, [message])
+
+  useEffect(() => {
+    if (!undo) return
+    const timeout = window.setTimeout(() => setUndo(null), 5000)
+    return () => window.clearTimeout(timeout)
+  }, [undo])
 
   useEffect(() => {
     const db = supabase
@@ -645,7 +666,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
           if (live) setMessage(error instanceof Error ? error.message : 'No se pudo aceptar la invitación.')
           startup = await resolveStartupRoster(null, deps)
         } finally {
-          if (token && live && isAccountCurrent()) { clearPendingInvite(browserStorage()); window.history.replaceState({}, '', window.location.pathname + window.location.hash) }
+          if (token && live && isAccountCurrent()) { clearPendingInvite(browserStorage()); window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash) }
         }
         if (live && isAccountCurrent()) {
           activeRoster.current = startup.rosterId
@@ -975,7 +996,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     finally { if (generation === rosterGeneration.current) setSaving(false) }
   }
   const resetLearning = async (player: Player) => {
-    if (!canManageRatings || saving || !window.confirm(`¿Reiniciar la media aprendida de ${player.name}? Se conservarán los partidos.`)) return
+    if (!canManageRatings || saving || !await confirm({ title: `¿Reiniciar la media aprendida de ${player.name}?`, description: 'Se conservarán los partidos.', confirmLabel: 'Reiniciar media', destructive: true })) return
     const generation = rosterGeneration.current
     setSaving(true)
     try {
@@ -988,11 +1009,12 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     finally { if (generation === rosterGeneration.current) setSaving(false) }
   }
   const archive = async (player: Player) => {
-    if (!canManageRatings || !window.confirm(`¿Archivar a ${player.name}? Podés recuperarlo luego desde la base de datos.`)) return
+    if (!canManageRatings) return
     const generation = rosterGeneration.current
     try {
       await setArchived(player.id, true)
       if (generation !== rosterGeneration.current) return
+      setUndo({ message: `${player.name} archivado.`, onUndo: () => void restorePlayer(player.id) })
       setPlayers((current) => current.map((entry) => entry.id === player.id ? { ...entry, archived: true } : entry))
       setSelected((current) => { const next = new Set(current); next.delete(player.id); return next })
       setFixedAssignments((current) => { const next = new Map(current); next.delete(player.id); return next })
@@ -1038,8 +1060,18 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo editar el partido.') }
     finally { if (generation === rosterGeneration.current) setSaving(false) }
   }
+  const restorePlayer = async (playerId: string) => {
+    const generation = rosterGeneration.current
+    setUndo(null)
+    try {
+      await setArchived(playerId, false)
+      if (generation !== rosterGeneration.current) return
+      setPlayers((current) => current.map((entry) => entry.id === playerId ? { ...entry, archived: false } : entry))
+      discardProposal()
+    } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo recuperar al jugador.') }
+  }
   const deleteHistoryEntry = async (entry: HistoryEntry) => {
-    if (!canManageRatings || !rosterId || !window.confirm('¿Borrar este partido? Se recalcularán las medias.')) return
+    if (!canManageRatings || !rosterId || !await confirm({ title: '¿Borrar este partido?', description: 'Se recalcularán las medias.', confirmLabel: 'Borrar partido', destructive: true })) return
     const generation = rosterGeneration.current
     setSaving(true)
     try {
@@ -1096,8 +1128,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   }
   const changeAccess = async (entry: RosterAccessEntry, action: 'technical' | 'player' | 'remove' | 'transfer') => {
     if (!rosterId || rosterRole !== 'owner') return
-    if (action === 'remove' && !window.confirm(`¿Quitar el acceso de ${entry.displayName}?`)) return
-    if (action === 'transfer' && !window.confirm(`¿Transferir la propiedad a ${entry.displayName}? Vas a quedar en el cuerpo técnico.`)) return
+    if (action === 'remove' && !await confirm({ title: `¿Quitar el acceso de ${entry.displayName}?`, confirmLabel: 'Quitar acceso', destructive: true })) return
+    if (action === 'transfer' && !await confirm({ title: `¿Transferir la propiedad a ${entry.displayName}?`, description: 'Vas a quedar en el cuerpo técnico.', confirmLabel: 'Transferir propiedad', destructive: true })) return
     await runOnce(accessOperation, async () => {
       const generation = rosterGeneration.current
       setActionUserId(entry.userId); setAccessActionError(null)
@@ -1125,7 +1157,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const manager = canManageRatings
 
   return <main className="app-shell">
-    {message && <NoticeToast message={message} onClose={() => setMessage(null)} />}
+    {undo ? <NoticeToast message={undo.message} action={{ label: 'Deshacer', onAction: undo.onUndo }} onClose={() => setUndo(null)} /> : message && <NoticeToast message={message} onClose={() => setMessage(null)} />}
     <header className="topbar"><div className="topbar-brand"><h1>Fulbo<em>Parejo</em></h1>{rosterId && (rosterRole === 'owner' || rosters.length > 1) ? <RosterSwitcher key={JSON.stringify([rosterId, rosterRole])} currentId={rosterId} rosters={rosters} userId={userId} disabled={saving || rosterLoading || rosterSaving || inviting || Boolean(actionUserId)} onSelect={requestRosterSelect} onCreate={rosterRole === 'owner' ? saveNewRoster : undefined} onRename={rosterRole === 'owner' ? saveRosterName : undefined} /> : null}</div><div className="header-actions">{canOpenAdmin && <a className="admin-dashboard-link" href="#/admin" aria-label="Abrir tablero de administración" title="Tablero de administración"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></svg></a>}{installPrompt.canOpen && <InstallAppButton onOpen={installPrompt.openManually} />}{manager && <SystemHelpButton onOpen={() => setRatingInfoOpen(true)} />}<ThemeSelector preference={themePreference} onChange={changeThemePreference} />{manager && <button ref={accessButton} type="button" className="invite-button" aria-label="Acceso al plantel" title="Acceso al plantel" aria-haspopup="dialog" disabled={saving} onClick={() => { setAccessLoading(true); setAccessOpen(true) }}>🔗</button>}<button type="button" className="logout-button" aria-label="Cuenta" title="Cuenta" aria-haspopup="dialog" disabled={saving || inviting || Boolean(actionUserId)} onClick={() => setAccountOpen(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></svg></button></div></header>
     {installPrompt.open && <InstallPrompt onDismiss={installPrompt.dismiss} />}
     {rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> :
@@ -1226,7 +1258,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     {ratingInfoOpen && <RatingInfo onClose={() => setRatingInfoOpen(false)} />}
     {accountOpen && <AccountDialog busy={saving} onClose={() => setAccountOpen(false)} onSignOut={() => void logout()} loadPreview={loadAccountDeletionPreview} onDelete={deleteAccount} />}
     {accessOpen && <RosterAccessDialog actorRole={rosterRole} entries={accessEntries} loading={accessLoading} loadError={accessLoadError} inviteError={accessActionError} inviting={inviting} actionUserId={actionUserId} onClose={closeAccess} onInvite={(role) => void invite(role)} onChangeRole={(entry, role) => void changeAccess(entry, role)} onRemove={(entry) => void changeAccess(entry, 'remove')} onTransfer={(entry) => void changeAccess(entry, 'transfer')} />}
-    <nav className="bottom-nav" aria-label="Secciones">{([['squad', 'Plantel'], ['match', 'Nuevo partido'], ['history', 'Historial']] as const).map(([key, label]) => <button type="button" className={tab === key ? 'active' : ''} aria-current={tab === key ? 'page' : undefined} key={key} onClick={() => setTab(key)}><NavIcon tab={key} />{label}</button>)}</nav>
+    {confirmSheet}
+    <nav className="bottom-nav" aria-label="Secciones">{([['squad', 'Plantel'], ['match', 'Nuevo partido'], ['history', 'Historial']] as const).map(([key, label]) => <button type="button" className={tab === key ? 'active' : ''} aria-current={tab === key ? 'page' : undefined} key={key} onClick={() => navigateTab(key)}><NavIcon tab={key} />{label}</button>)}</nav>
     </>}
     {rosterSwitchTarget && <RosterSwitchConfirm
       onCancel={() => setRosterSwitchTarget(null)}

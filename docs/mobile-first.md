@@ -28,16 +28,13 @@ What already works:
 - Touch-first visual layer: 44 px chips, docked primary action, bottom sheets, safe areas, reduced motion, standalone metas (`src/app.css`).
 - `navigator.share` with clipboard fallback for the match summary (`src/App.tsx`).
 - Install guidance and `beforeinstallprompt` handling (`src/lib/pwaInstall.ts`, `src/views/InstallPrompt.tsx`).
+- Back-gesture navigation, swipe-down sheets, branded confirmation sheet with undo toast, numeric keyboards and goal steppers (backlog items 1, 2, 3 and 5; see [plans/2026-12-11-mobile-p0-navigation.md](plans/2026-12-11-mobile-p0-navigation.md)).
 
 Gaps found in the code:
 
 | Gap | Evidence | Impact |
 |-----|----------|--------|
-| No navigation history. Tabs are React state (`type Tab`, `setTab`), dialogs use `showModal()` without a history entry. | `src/App.tsx` | In the TWA, the Android back gesture **closes the app** instead of closing a sheet or returning to the previous tab. |
-| The sheet grab handle is decorative. | No touch or pointer handlers in `src/`. | Users try to swipe a sheet down and nothing happens. |
-| Destructive actions use `window.confirm`. | Reset rating, archive player, delete match, remove access, transfer ownership in `src/App.tsx`. | Native browser dialog, off-brand, with the page URL in the title inside the TWA. |
 | The service worker only installs. | `public/sw.js` | No offline shell; the TWA shows a browser error page without network. |
-| Goal inputs lack `inputMode`. | Result sheet in `src/App.tsx` | The full keyboard or tiny steppers open instead of the numeric pad. |
 | No app shortcuts, screenshots or dark theme colour. | `public/manifest.webmanifest`, `android/twa-manifest.json` (`shortcuts: []`, `themeColorDark` equals light). | Poorer install sheet, no long-press shortcuts, light status bar in dark mode. |
 | No haptics, wake lock, badging or notifications. | No usage in `src/`. | The app feels like a web page, not an app. |
 

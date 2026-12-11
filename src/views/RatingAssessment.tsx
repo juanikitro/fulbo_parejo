@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { inferRatingScale } from '../domain/elo'
+import { useSheet } from '../lib/sheetGestures'
 import { assessmentSd, defaultPriorSd } from '../domain/initialRating'
 import {
   answerComparison, assessmentOrder, assessmentProgress, ladderTargets, nextComparison, previewAssessment, startAssessment, undoComparison,
@@ -38,6 +39,7 @@ export default function RatingAssessment({ players, onClose, onApply }: RatingAs
   const [error, setError] = useState<string | null>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   const dialog = useRef<HTMLElement>(null)
+  useSheet(onClose, dialog)
   const byId = useMemo(() => new Map(ranked.map((player) => [player.id, player])), [ranked])
 
   useEffect(() => {
@@ -117,6 +119,7 @@ export default function RatingAssessment({ players, onClose, onApply }: RatingAs
 
   return <div className="modal-backdrop" onMouseDown={onClose}>
     <section ref={dialog} tabIndex={-1} className="result-modal assessment-modal" role="dialog" aria-modal="true" aria-labelledby="assessment-title" onMouseDown={(event) => event.stopPropagation()} onKeyDown={onKeyDown}>
+      <div className="sheet-grab" aria-hidden="true" />
       <div className="form-heading">
         <div><p className="eyebrow">REAJUSTAR MEDIAS · PASO {step === 'select' ? 1 : step === 'compare' ? 2 : 3} DE 3</p><h2 id="assessment-title">{step === 'select' ? 'Elegí a quiénes ordenar' : step === 'compare' ? '¿Quién juega mejor?' : 'Revisá el nuevo orden'}</h2></div>
         <button ref={closeButton} type="button" aria-label="Cerrar" onClick={onClose}>×</button>
