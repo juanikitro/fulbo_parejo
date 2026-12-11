@@ -31,7 +31,7 @@ flowchart LR
   L --> M[notificationclick -> Mi ficha]
 ```
 
-Code: `supabase/migrations/20261212140000_push_notifications.sql`, `infra/railway/push-sender.ts`, `src/domain/pushPolicy.ts`, `src/domain/pushDelivery.ts`, `src/domain/pushMessages.ts`, `src/lib/pushNotifications.ts`, `public/sw.js`, `src/views/AccountDialog.tsx`.
+Code: `supabase/migrations/20261212150000_push_notifications.sql`, `infra/railway/push-sender.ts`, `src/domain/pushPolicy.ts`, `src/domain/pushDelivery.ts`, `src/domain/pushMessages.ts`, `src/lib/pushNotifications.ts`, `public/sw.js`, `src/views/AccountDialog.tsx`.
 
 ## 4. Data model (`fulbo_parejo`)
 

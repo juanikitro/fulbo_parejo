@@ -22,7 +22,7 @@ PUBLIC_MATCH_TABLES = frozenset({"public_matches"})
 # Player account links of 20261212120000_player_accounts (pending one-player links and linked
 # accounts). Only valid on the timeline generation, with its data and RLS like match_guests.
 PLAYER_ACCOUNT_TABLES = frozenset({"player_accounts"})
-# Web Push devices, preferences and delivery outbox of 20261212140000_push_notifications. Only valid
+# Web Push devices, preferences and delivery outbox of 20261212150000_push_notifications. Only valid
 # on the timeline generation and only as a complete set, with data and RLS. The functions they use
 # grant EXECUTE to the NOLOGIN role fulbo_push_sender, which a restore destination must already have.
 PUSH_TABLES = frozenset({"notification_outbox", "notification_preferences", "push_subscriptions"})
