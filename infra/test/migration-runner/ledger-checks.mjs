@@ -36,7 +36,16 @@ function launch(args) {
 function stop(id) {
   assert.equal(run(['inspect', '-f', '{{index .Config.Labels "fulbo.migration-fixture"}}', id]), owner)
   run(['stop', id])
-  assert.match(run(['inspect', id], { fail: true }), /no such (object|container)/i)
+  // --rm removal finishes asynchronously after stop returns; wait up to 10 s for it.
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const probe = spawnSync('docker', [...prefix, 'inspect', id], { encoding: 'utf8' })
+    if (probe.status !== 0) {
+      assert.match(probe.stderr, /no such (object|container)/i)
+      return
+    }
+    spawnSync(process.execPath, ['-e', 'setTimeout(() => {}, 200)'])
+  }
+  assert.fail('fixture container was not removed: ' + id)
 }
 
 const cli = ['/app/infra/railway/migrate.py']
