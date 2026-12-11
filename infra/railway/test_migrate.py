@@ -1,5 +1,7 @@
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,7 +23,13 @@ def invoke(*args):
 
 class MigrationCliTests(unittest.TestCase):
     def test_baseline_fingerprint_has_stable_format(self):
-        result = invoke("fingerprint")
+        # Fingerprint only the pinned files: migrations added after the baseline change the full fingerprint.
+        baseline = json.loads(SCRIPT.with_name("migration-baseline.json").read_text(encoding="utf-8"))
+        source = SCRIPT.parents[2] / "supabase/migrations"
+        with tempfile.TemporaryDirectory() as directory:
+            for _, name, _ in baseline["entries"]:
+                shutil.copyfile(source / name, Path(directory) / name)
+            result = invoke("fingerprint", "--migrations", directory)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, EXPECTED_BASELINE + "\n")
 

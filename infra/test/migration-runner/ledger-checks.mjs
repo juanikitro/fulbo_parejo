@@ -45,6 +45,8 @@ const baseline = JSON.parse(read(join(root, 'infra/railway/migration-baseline.js
 const migrationRoot = join(root, 'supabase/migrations')
 const synthetic = '/tmp/ledger-fixture'
 const addDir = ['--migrations', synthetic]
+const pinned = '/tmp/ledger-baseline'
+const baseDir = ['--migrations', pinned]
 const first = '20270101000000_first.sql'
 const second = '20270102000000_second.sql'
 const uri = 'postgresql://postgres:disposable%40fixture@127.0.0.1:5432/postgres?sslmode=disable'
@@ -78,14 +80,18 @@ try {
   assert.ok(ready, 'disposable PostgreSQL did not start')
   assert.match(psql('show server_version;'), /^17\./)
   const adopt = ['adopt', '--confirm-baseline', baseline.manifest_sha256]
-  assert.equal(migrate(['fingerprint']), baseline.manifest_sha256)
+  // Baseline checks run on the pinned files only; real migrations added after the baseline are applied later.
+  const all = readdirSync(migrationRoot).filter((name) => name.endsWith('.sql')).sort()
+  const extra = all.filter((name) => !baseline.entries.some((row) => row[1] === name))
+  run(['exec', tool, 'sh', '-c', 'mkdir "$1"; cp /app/supabase/migrations/*.sql "$1"/', 'fixture', pinned])
+  for (const name of extra) run(['exec', tool, 'rm', pinned + '/' + name])
+  assert.equal(migrate(['fingerprint', ...baseDir]), baseline.manifest_sha256)
   assert.match(migrate(adopt, true), /database catalog does not match/)
   assert.match(migrate(['apply'], true), /migration ledger missing/)
   assert.match(migrate(['verify'], true), /migration ledger missing/)
   assert.equal(object('fulbo_release.migrations'), 'f')
 
   psql('create role authenticator login noinherit;' + read(join(root, 'infra/test/roster-roles/bootstrap.sql')))
-  const all = readdirSync(migrationRoot).filter((name) => name.endsWith('.sql')).sort()
   for (const { 1: name } of baseline.entries) {
     assert.ok(all.includes(name))
     let sql = read(join(migrationRoot, name))
@@ -112,7 +118,21 @@ try {
   migrate(adopt)
   assert.equal(total(), baseline.entries.length)
   assert.match(migrate(adopt, true), /release schema already exists/)
+  migrate(['verify', ...baseDir])
+  psql('grant select (sha256) on fulbo_release.migrations to authenticator;')
+  assert.match(migrate(['verify', ...baseDir], true), /ledger is exposed/)
+  psql('revoke select (sha256) on fulbo_release.migrations from authenticator;')
+  const original = psql('select md5(string_agg(recorded_at::text, \',\' order by position)) from fulbo_release.migrations;')
+  migrate(['apply', ...baseDir])
+  assert.equal(psql('select md5(string_agg(recorded_at::text, \',\' order by position)) from fulbo_release.migrations;'), original)
+  console.log('PASS: PostgreSQL 17 baseline is independently replayed, explicit, catalog-guarded and unchanged by apply')
+
+  migrate(['apply'])
+  assert.equal(total(), all.length)
+  assert.equal(psql('select md5(string_agg(recorded_at::text, \',\' order by position)) from fulbo_release.migrations where position <= ' + baseline.entries.length + ';'), original)
   migrate(['verify'])
+  console.log('PASS: ' + extra.length + ' pending repository migration(s) apply on top of the adopted baseline and verify')
+  const current = migrate(['fingerprint'])
   const readiness = launch(['--name', owner + '-ready', '--network', 'container:' + db,
     '--env', 'DATABASE_URL=' + uri, '--env', 'PORT=8080', image])
   const httpProbe = [
@@ -130,9 +150,9 @@ try {
     '    sys.exit("fixture readiness did not start")',
   ].join('\n')
   const requestReadiness = (attempts = '1') => run([
-    'exec', tool, 'python3', '-c', httpProbe, baseline.manifest_sha256, attempts,
+    'exec', tool, 'python3', '-c', httpProbe, current, attempts,
   ])
-  const expectedReady = '200 ' + baseline.manifest_sha256
+  const expectedReady = '200 ' + current
   assert.equal(requestReadiness('25'), expectedReady)
   psql("update fulbo_release.migrations set sha256 = repeat('0',64) where position = 7;")
   assert.equal(requestReadiness(), '503 not ready')
@@ -141,31 +161,22 @@ try {
   stop(readiness)
   ids.pop()
   console.log('PASS: live readiness follows ledger changes without restarting (200 -> 503 -> 200)')
-  psql('grant select (sha256) on fulbo_release.migrations to authenticator;')
-  assert.match(migrate(['verify'], true), /ledger is exposed/)
-  psql('revoke select (sha256) on fulbo_release.migrations from authenticator;')
-  const original = psql('select md5(string_agg(recorded_at::text, \',\' order by position)) from fulbo_release.migrations;')
-  migrate(['apply'])
-  assert.equal(psql('select md5(string_agg(recorded_at::text, \',\' order by position)) from fulbo_release.migrations;'), original)
-  console.log('PASS: PostgreSQL 17 baseline is independently replayed, explicit, catalog-guarded and unchanged by apply')
 
   run(['exec', tool, 'sh', '-c', 'mkdir "$1"; cp /app/supabase/migrations/*.sql "$1"/', 'fixture', synthetic])
-  const extra = readdirSync(migrationRoot).filter((name) => !baseline.entries.some((row) => row[1] === name))
-  for (const name of extra) run(['exec', tool, 'rm', synthetic + '/' + name])
   write(first, 'create table fulbo_parejo.fixture_first(id int);\n')
   write(second, 'create table fulbo_parejo.fixture_second(id int);\nselect 1/0;\n')
   assert.match(migrate(['verify', ...addDir], true), /exact migration prefix/)
   assert.match(migrate(['apply', ...addDir], true), /20270102000000 failed \(22012\)/)
-  assert.equal(total(), baseline.entries.length)
+  assert.equal(total(), all.length)
   assert.equal(object('fulbo_parejo.fixture_first'), 'f')
   assert.equal(object('fulbo_parejo.fixture_second'), 'f')
   write(second, 'create table fulbo_parejo.fixture_second(id int);\ncommit;\n')
   assert.match(migrate(['apply', ...addDir], true), /20270102000000 failed/)
-  assert.equal(total(), baseline.entries.length)
+  assert.equal(total(), all.length)
   assert.equal(object('fulbo_parejo.fixture_first'), 'f')
   write(second, '\\echo unexpected-client-command\n')
   assert.match(migrate(['apply', ...addDir], true), /20270102000000 failed/)
-  assert.equal(total(), baseline.entries.length)
+  assert.equal(total(), all.length)
   assert.equal(object('fulbo_parejo.fixture_first'), 'f')
   assert.equal(object('fulbo_parejo.fixture_second'), 'f')
   write(second, 'create table fulbo_parejo.fixture_second(id int);\nselect pg_sleep(3);\n')
@@ -178,7 +189,7 @@ try {
   const outcomes = await Promise.all(pair)
   for (const result of outcomes) assert.equal(result.code, 0, result.error)
   assert.ok(sawWait, 'concurrent apply did not observe a serialized PostgreSQL advisory lock waiter')
-  assert.equal(total(), baseline.entries.length + 2)
+  assert.equal(total(), all.length + 2)
   assert.equal(object('fulbo_parejo.fixture_first'), 't')
   assert.equal(object('fulbo_parejo.fixture_second'), 't')
   assert.match(migrate(['verify'], true), /exact migration prefix/)
@@ -191,14 +202,14 @@ try {
   write(first, originalFirst + '-- edited migration\n')
   assert.match(migrate(['apply', ...addDir], true), /exact migration prefix/)
   write(first, originalFirst)
-  psql('update fulbo_release.migrations set position = 28 where position = 26;')
+  psql('update fulbo_release.migrations set position = ' + (all.length + 3) + ' where position = ' + (all.length + 1) + ';')
   assert.match(migrate(['verify', ...addDir], true), /exact migration prefix/)
   assert.match(migrate(['apply', ...addDir], true), /exact migration prefix/)
-  psql('update fulbo_release.migrations set position = 26 where position = 28;')
+  psql('update fulbo_release.migrations set position = ' + (all.length + 1) + ' where position = ' + (all.length + 3) + ';')
   psql("update fulbo_release.migrations set sha256 = repeat('0',64) where position = 1;")
   assert.match(migrate(['verify', ...addDir], true), /exact migration prefix/)
   assert.match(migrate(['apply', ...addDir], true), /exact migration prefix/)
-  assert.equal(total(), baseline.entries.length + 2)
+  assert.equal(total(), all.length + 2)
   console.log('PASS: exact prefix, rollback, transaction controls, serialized application, read-only verify and out-of-date images')
 } finally {
   const failures = []
