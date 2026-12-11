@@ -94,6 +94,9 @@ def main():
         with ReadyServer(("::", port), ReadyHandler) as server:
             server.fingerprint = fingerprint
             server.serve_forever()
+    except KeyboardInterrupt:
+        # Railway stops a sleeping service with SIGINT: a normal, quiet exit.
+        return
     except (OSError, ValueError, subprocess.SubprocessError):
         sys.exit("Migration readiness could not start")
 

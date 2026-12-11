@@ -4,6 +4,7 @@ import http.client
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -113,6 +114,28 @@ class GateContract(unittest.TestCase):
     def test_db_verification_cannot_hang_readiness(self):
         self.state.write_text("timeout")
         self.assertEqual(self.request(f"/ready/{FINGERPRINT}"), (503, b"not ready"))
+
+    def test_sleep_stop_signal_exits_quietly(self):
+        # Railway stops a sleeping service with SIGINT; a traceback there looks
+        # like an error in logs and would trip error-log alerts.
+        port = self.port + 1
+        server = subprocess.Popen(
+            [sys.executable, str(self.ready)],
+            env={**os.environ, "PORT": str(port)},
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.addCleanup(lambda: server.poll() is None and server.kill())
+        for _ in range(80):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            self.fail("second readiness server did not listen")
+        server.send_signal(signal.SIGINT)
+        stdout, stderr = server.communicate(timeout=5)
+        self.assertEqual((server.returncode, stdout, stderr), (0, b"", b""))
 
     def test_web_gate_rejects_untrusted_and_unready_targets(self):
         if not shutil.which("curl"):
