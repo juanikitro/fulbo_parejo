@@ -50,3 +50,11 @@ it('shows the pull indicator only when a refresh handler is provided', () => {
     onCreatePlayer={noop} onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} onAssessRatings={noop} onRefresh={async () => {}} />)
   expect(html).toContain('pull-indicator')
 })
+
+it('hides the contacts import where the Contact Picker is not available', () => {
+  const noop = () => {}
+  const html = renderToStaticMarkup(<SquadTab players={[]} activePlayers={[]} latestOffsets={new Map()} onCreatePlayer={noop} onImportContacts={noop}
+    onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} onAssessRatings={noop} />)
+  expect(html).not.toContain('Desde contactos')
+  expect(html).toContain('Crear jugador')
+})

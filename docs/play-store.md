@@ -48,6 +48,14 @@ bash infra/android/run.sh regenerate
 `RUN_LOCAL_ICONS=1` sirve los íconos de `public/` desde un servidor local en vez de bajarlos
 de producción. Después revisá `git diff android/` y commiteá.
 
+## Atajos y recibir compartidos
+
+`android/twa-manifest.json` declara `shortcuts` (Nuevo partido, Cargar resultado, Plantel) y `shareTarget`,
+igual que `public/manifest.webmanifest`. Los atajos del ícono y la opción de compartir una lista
+desde WhatsApp solo aparecen en la app de Play después de regenerar el proyecto, subir
+`appVersionCode` y subir un bundle nuevo. La web instalada (PWA) los toma al desplegar.
+Detalle en `docs/plans/2026-12-11-mobile-p1-launch-intents.md`.
+
 ## Versionado
 
 Cada subida a Play necesita un `versionCode` mayor. Editá en `android/twa-manifest.json`

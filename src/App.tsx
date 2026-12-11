@@ -13,6 +13,8 @@ import { noTeamAssignments, swapDraftPlayers, TeamAssignmentError, type DraftTea
 import { openModalDialog, useBackLayer, useTabHistory } from './lib/backStack'
 import { useSheet } from './lib/sheetGestures'
 import { haptic } from './lib/haptics'
+import { advanceContactQueue, contactQueueProgress, createContactQueue, currentContact, type ContactQueue } from './lib/contactQueue'
+import { parseStartupIntent, resolveStartupIntent, stripStartupParams } from './lib/startupIntent'
 import { useDelegatedLongPress } from './lib/longPress'
 import { useDragSwap, type DragItem } from './lib/dragSwap'
 import { useWakeLock } from './lib/wakeLock'
@@ -182,6 +184,8 @@ function PlayerEditor({
   editingPlayer,
   players,
   saving,
+  queue,
+  onFinishQueue,
   onClose,
   onSubmit,
   onChange,
@@ -190,6 +194,9 @@ function PlayerEditor({
   editingPlayer: Player | null
   players: readonly Player[]
   saving: boolean
+  /** Position in the contact import queue, when the form was opened from it. */
+  queue: { position: number; total: number } | null
+  onFinishQueue: () => void
   onClose: () => void
   onSubmit: (event: React.FormEvent) => void
   onChange: (draft: typeof blankDraft) => void
@@ -207,6 +214,7 @@ function PlayerEditor({
     <form ref={sheet} className="player-form player-modal" role="dialog" aria-modal="true" aria-labelledby="player-editor-title" onMouseDown={(event) => event.stopPropagation()} onSubmit={onSubmit}>
       <div className="sheet-grab" aria-hidden="true" />
       <div className="form-heading"><div><p className="eyebrow">{editingPlayer ? 'EDITAR JUGADOR' : 'NUEVO JUGADOR'}</p><h2 id="player-editor-title">{editingPlayer ? editingPlayer.name : 'Sumá al plantel'}</h2></div><button type="button" aria-label="Cerrar" onClick={onClose}>×</button></div>
+      {queue && <div className="contact-queue" role="status"><span>{queue.position} de {queue.total}</span><button type="button" className="contact-queue-finish" onClick={onFinishQueue}>Terminar</button></div>}
       <label className="field-label">🧑 Nombre<input autoFocus autoComplete="off" autoCapitalize="words" enterKeyHint="next" placeholder="Ej. Juan" value={draft.name} onChange={(event) => onChange({ ...draft, name: event.target.value })} /></label>
       {editingPlayer
         ? <label className="field-label">⭐ Media inicial<input type="number" inputMode="decimal" enterKeyHint="done" min="0" max="100" step="any" required value={draft.baseRating} onChange={(event) => onChange({ ...draft, baseRating: event.target.value })} /></label>
@@ -606,6 +614,9 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const [ratingInfoOpen, setRatingInfoOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [undo, setUndo] = useState<{ message: string; onUndo: () => void } | null>(null)
+  const [contactQueue, setContactQueue] = useState<ContactQueue | null>(null)
+  const [startupIntent] = useState(() => parseStartupIntent(window.location.search))
+  const startupPending = useRef(Object.keys(startupIntent).length > 0)
   const [message, setMessage] = useState<string | null>(() => supabase ? null : 'Modo demo: sin login, los cambios quedan sólo en este navegador.')
 
   const canManageRatings = rosterRole === 'owner' || rosterRole === 'technical'
@@ -758,6 +769,21 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const rosterName = rosters.find(({ id }) => id === rosterId)?.name
   const callupGroups = groupCallupPlayers(active)
   useWakeLock(tab === 'match' && Boolean(match))
+  // Launch intents (shortcuts, Web Share Target): drop the params right away, apply the intent once the roster role is known.
+  useEffect(() => {
+    if (!startupPending.current) return
+    window.history.replaceState(window.history.state, '', window.location.pathname + stripStartupParams(window.location.search) + window.location.hash)
+  }, [])
+  useEffect(() => {
+    if (!startupPending.current || rosterLoading || !rosterRole) return
+    startupPending.current = false
+    const plan = resolveStartupIntent(startupIntent, { canManage: canManageRatings, hasRecordableMatch: Boolean(recordableMatch), players: active })
+    if (plan.tab) navigateTab(plan.tab)
+    if (plan.selectIds) { setSelected(new Set(plan.selectIds)); discardProposal() }
+    // Starting a result needs the winner, so the sheet opens from the result buttons; point the user there.
+    if (plan.openResult) setMessage('Tocá quién ganó para cargar el resultado.')
+    else if (plan.toast) setMessage(plan.toast)
+  })
   useDelegatedLongPress(callupRef, {
     enabled: canManageRatings && tab === 'match',
     resolve: (target) => {
@@ -976,6 +1002,23 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     setDraft(player ? { ...blankDraft, name: player.name, baseRating: String(player.baseRating), preferredPosition: player.preferredPosition ?? '', secondaryPosition: player.secondaryPosition ?? '', icon: player.icon, color: player.color } : { ...blankDraft, baseRating: String(Math.round(rosterMean)), icon: playerIcons[Math.floor(Math.random() * playerIcons.length)]! })
     setEditorOpen(true)
   }
+  const openContactEditor = (queue: ContactQueue) => {
+    if (!canManageRatings) return
+    setContactQueue(queue)
+    setEditingPlayer(null)
+    setDraft({ ...blankDraft, name: currentContact(queue) ?? '', baseRating: String(Math.round(rosterMean)), icon: playerIcons[Math.floor(Math.random() * playerIcons.length)]! })
+    setEditorOpen(true)
+  }
+  const importContacts = (names: string[]) => {
+    const queue = createContactQueue(names)
+    if (queue) openContactEditor(queue)
+  }
+  const nextContact = () => {
+    const next = contactQueue ? advanceContactQueue(contactQueue) : null
+    if (next) openContactEditor(next)
+    else { setContactQueue(null); setEditorOpen(false) }
+  }
+  const finishContactQueue = () => { setContactQueue(null); setEditorOpen(false); setEditingPlayer(null); setDraft(blankDraft) }
   const openResultEditor = (result: RecordedResult) => {
     if (!recordableMatch) return
     setPerformanceRatings(new Map([...recordableMatch.teamOne.players, ...recordableMatch.teamTwo.players].filter((player) => !('kind' in player) || player.kind === 'roster').map((player) => [player.id, 0] as const)))
@@ -1051,6 +1094,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       if (generation !== rosterGeneration.current) return
       setPlayers((current) => editingPlayer ? current.map((entry) => entry.id === player.id ? player : entry) : [...current, player])
       discardProposal(); setEditorOpen(false); setEditingPlayer(null); setDraft(blankDraft)
+      if (!editingPlayer && contactQueue) nextContact()
       if (baseChange !== null) setMessage('Media inicial actualizada. Se conservó el aprendizaje.')
     } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo guardar el jugador.') }
     finally { if (generation === rosterGeneration.current) setSaving(false) }
@@ -1243,7 +1287,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
         else setStartupAttempt((attempt) => attempt + 1)
       }}>Reintentar</button></section>}
     {manager && <>
-    {canManageRatings && tab === 'squad' && <Suspense fallback={<TabLoader />}><SquadTab onRefresh={refreshRoster} activePlayers={active} players={players} latestOffsets={latestOffsets} onCreatePlayer={() => openPlayerEditor()} onOpenPlayerDetail={openPlayerDetail} onEditPlayer={openPlayerEditor} onArchivePlayer={archive} onExport={() => downloadJson(players)} onAssessRatings={() => setAssessmentOpen(true)} /></Suspense>}
+    {canManageRatings && tab === 'squad' && <Suspense fallback={<TabLoader />}><SquadTab onRefresh={refreshRoster} activePlayers={active} players={players} latestOffsets={latestOffsets} onCreatePlayer={() => openPlayerEditor()} onImportContacts={importContacts} onOpenPlayerDetail={openPlayerDetail} onEditPlayer={openPlayerEditor} onArchivePlayer={archive} onExport={() => downloadJson(players)} onAssessRatings={() => setAssessmentOpen(true)} /></Suspense>}
     {tab === 'match' && (rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> : <section className="match-flow">
       <section className="panel callup">
         <div className="panel-heading">
@@ -1322,7 +1366,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       setPlayers((current) => current.map((entry) => updated.find((player) => player.id === entry.id) ?? entry))
       discardProposal(); setAssessmentOpen(false); setMessage('⚖️ Medias reajustadas con el orden que armaste.')
     }} /></Suspense>}
-    {editorOpen && <PlayerEditor draft={draft} editingPlayer={editingPlayer} players={active} saving={saving} onClose={() => setEditorOpen(false)} onSubmit={(event) => void savePlayer(event)} onChange={setDraft} />}
+    {editorOpen && <PlayerEditor draft={draft} editingPlayer={editingPlayer} players={active} saving={saving} onClose={() => { if (contactQueue) nextContact(); else setEditorOpen(false) }} queue={contactQueue ? contactQueueProgress(contactQueue) : null} onFinishQueue={finishContactQueue} onSubmit={(event) => void savePlayer(event)} onChange={setDraft} />}
     {pendingResult && recordableMatch && <ResultEditor result={pendingResult} goalDifference={goalDifference} saving={saving} participants={[...recordableMatch.teamOne.players, ...recordableMatch.teamTwo.players]} performanceRatings={performanceRatings} goalDrafts={goalDrafts} onPlayerGoalsChange={setPlayerGoals} onClose={closeResultEditor} onGoalDifferenceChange={setGoalDifference} onPerformanceChange={setPlayerPerformance} onSave={() => void record(pendingResult)} />}
     {teamSwapOpen && match && <TeamSwapDialog teams={match} manual={customMode || !officialProposal} selection={manualSelection} assignments={assignments}
       onClose={() => { setTeamSwapOpen(false); setManualSelection(null) }} onSelect={swapComparable} />}

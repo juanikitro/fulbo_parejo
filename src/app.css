@@ -795,3 +795,8 @@ kbd { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--fp-line-2); bo
 @media (prefers-reduced-motion: reduce) {
   .team-card .team-player.drag-lifted { box-shadow: var(--fp-shadow-md); }
 }
+
+/* Contact Picker import queue */
+.contacts-button { min-height: var(--fp-tap); }
+.contact-queue { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; padding: 8px 12px; border-radius: var(--fp-r-md); background: var(--fp-surface-2); border: 1px solid var(--fp-line); color: var(--fp-ink-2); font-weight: 800; }
+.contact-queue-finish { min-height: var(--fp-tap); padding: 0 14px; border: 1px solid var(--fp-line-2); border-radius: var(--fp-r-md); background: var(--fp-surface); color: var(--fp-ink); font-weight: 800; cursor: pointer; }

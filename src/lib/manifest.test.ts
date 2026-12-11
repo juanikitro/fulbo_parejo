@@ -23,3 +23,23 @@ it('ships 512 any and 512 maskable icons that exist on disk', () => {
 it('keeps maskable icons separate from any icons', () => {
   expect(manifest.icons.some((icon) => /\bany\b/.test(icon.purpose ?? '') && /\bmaskable\b/.test(icon.purpose ?? ''))).toBe(false)
 })
+
+type Shortcut = { name: string; short_name: string; url: string; icons: Icon[] }
+const withShortcuts = manifest as unknown as { shortcuts: Shortcut[]; share_target: { action: string; method: string; params: Record<string, string> } }
+const sameOrigin = (url: string) => new URL(url, 'https://fulbo.test').origin === 'https://fulbo.test'
+
+it('declares launcher shortcuts that stay on the same origin and have icons on disk', () => {
+  expect(withShortcuts.shortcuts.map(({ name }) => name)).toEqual(['Nuevo partido', 'Cargar resultado', 'Plantel'])
+  for (const shortcut of withShortcuts.shortcuts) {
+    expect(sameOrigin(shortcut.url), shortcut.url).toBe(true)
+    expect(shortcut.url.startsWith('/'), shortcut.url).toBe(true)
+    for (const icon of shortcut.icons) expect(publicFiles, icon.src).toContain(`../../public${icon.src}`)
+  }
+})
+
+it('declares a GET share target on the app root that stays on the same origin', () => {
+  const { action, method, params } = withShortcuts.share_target
+  expect(sameOrigin(action)).toBe(true)
+  expect(method).toBe('GET')
+  expect(params).toEqual({ title: 'share_title', text: 'share_text', url: 'share_url' })
+})
