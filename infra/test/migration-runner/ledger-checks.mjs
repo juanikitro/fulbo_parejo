@@ -158,7 +158,7 @@ try {
   psql('drop table fulbo_parejo.contract_drift_probe;')
   assert.equal(psql(tablesSql), admitted)
   console.log('PASS: every fulbo_parejo table after all migrations is admitted by the backup archive contract')
-  // The anonymous role reaches fulbo_parejo only for the public match page (20261212100000).
+  // The anonymous role reaches fulbo_parejo only for the public match page (20261212130000).
   // Any other function it can execute, or any table privilege it holds, is a public API leak.
   const anonSurfaceSql = "select coalesce(string_agg(p.proname, ',' order by p.proname collate \"C\"), '') from pg_proc p where p.pronamespace = 'fulbo_parejo'::regnamespace and has_function_privilege('anon', p.oid, 'EXECUTE');"
   const anonTablesSql = "select count(*) from pg_class c where c.relnamespace = 'fulbo_parejo'::regnamespace and c.relkind in ('r', 'v', 'm', 'S') and (has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') or (c.relkind = 'S' and has_sequence_privilege('anon', c.oid, 'USAGE, SELECT, UPDATE')));"

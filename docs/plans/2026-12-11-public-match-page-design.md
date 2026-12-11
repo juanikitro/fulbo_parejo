@@ -53,7 +53,7 @@ Expired, revoked or malformed links show "Este partido ya no está disponible" w
 
 | Area | Files |
 |---|---|
-| Database | `supabase/migrations/20261212100000_public_matches.sql`, `supabase/tests/public_matches.sql` |
+| Database | `supabase/migrations/20261212130000_public_matches.sql`, `supabase/tests/public_matches.sql` |
 | Domain | `src/domain/publicMatch.ts` (snapshot, reading, copy, header) |
 | Client | `src/lib/publicMatchApi.ts` (RPCs, decoder, demo storage), `src/lib/publicMatchRoute.ts`, `src/lib/publicMatchOg.ts`, `src/lib/matchShare.ts` |
 | UI | `src/views/PublicMatchPage.tsx`, `src/views/PublicMatchShare.tsx`, `src/views/publicMatch.css`, `src/App.tsx` (pitch panel, image header), `src/main.tsx` |

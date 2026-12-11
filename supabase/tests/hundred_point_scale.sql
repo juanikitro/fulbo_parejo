@@ -1,5 +1,5 @@
 -- Run after hundred_point_scale_fixture.sql (see its header): the fixture is loaded
--- before 20261211220000_hundred_point_rating_scale.sql, the migration is applied
+-- before 20261212110000_hundred_point_rating_scale.sql, the migration is applied
 -- twice, then the rest of the chain. Checks that the legacy 10-point roster became
 -- exactly the same model in 100-point units, the 100-point roster did not move,
 -- and nothing on the server still behaves like a 10-point scale.

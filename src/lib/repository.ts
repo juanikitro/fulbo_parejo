@@ -243,7 +243,7 @@ export async function acceptRosterInvitation(token: string) {
   return response.data as string
 }
 
-// Cuenta vinculada (supabase/migrations/20261211230000_player_accounts.sql). All through RPCs:
+// Cuenta vinculada (supabase/migrations/20261212120000_player_accounts.sql). All through RPCs:
 // clients never read player_accounts, and a linked account reads only its own player.
 export async function createPlayerLink(playerId: string) {
   if (demo) return demo.createPlayerLink(playerId)

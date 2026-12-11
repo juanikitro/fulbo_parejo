@@ -16,10 +16,10 @@ GUEST_RESULT_TABLES = frozenset({"match_guests"})
 # like the rest so a restore is an exact copy; a missing or stale row only makes the next replay full.
 # Only valid on the timeline generation, with its data and RLS.
 RATING_STATE_TABLES = frozenset({"roster_rating_state"})
-# Public match links of 20261212100000_public_matches. Only valid on the timeline generation,
+# Public match links of 20261212130000_public_matches. Only valid on the timeline generation,
 # with its data and RLS (the table has RLS and no client grants; links stay valid after a restore).
 PUBLIC_MATCH_TABLES = frozenset({"public_matches"})
-# Player account links of 20261211230000_player_accounts (pending one-player links and linked
+# Player account links of 20261212120000_player_accounts (pending one-player links and linked
 # accounts). Only valid on the timeline generation, with its data and RLS like match_guests.
 PLAYER_ACCOUNT_TABLES = frozenset({"player_accounts"})
 PRIVATE_NAMESPACE = (b"SCHEMA - match_proposal_private ", b"ACL - SCHEMA match_proposal_private ")

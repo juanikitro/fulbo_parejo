@@ -17,7 +17,7 @@ from generate_series(1, 4) n;
 set local search_path = fulbo_parejo;
 set local request.jwt.claim.sub = '10000000-0000-0000-0000-000000000001';
 -- An actual legacy row: the original calculation with non-neutral performance
--- (since 20261211220000 every match, legacy ones included, is on the 100 scale).
+-- (since 20261212110000 every match, legacy ones included, is on the 100 scale).
 insert into matches(id, roster_id, team_size, status, rating_scale, created_at)
 values ('40000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', 1, 'completed', 100, '2026-08-01');
 insert into match_participants(match_id, player_id, team, ordinal, rating_offset, performance_rating, goals)

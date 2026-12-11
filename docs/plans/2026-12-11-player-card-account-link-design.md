@@ -11,7 +11,7 @@ Three changes that build on each other:
 - **DT:** Plantel → tap a player → *Figurita* (share it as an image) and *Cuenta del jugador* → **Generar enlace** → send it by WhatsApp. When the player opens it and signs in with Google, the card shows "Vinculada". **Desvincular** removes the link.
 - **Player:** open the link → sign in with Google → **Mi ficha**: the card, the evolution curve and the matches played. Nothing else of the roster.
 
-## 1. The 1-100 scale (migration `20261211220000_hundred_point_rating_scale.sql`)
+## 1. The 1-100 scale (migration `20261212110000_hundred_point_rating_scale.sql`)
 
 **Why it is exact.** Every rating-sized constant of the model is multiplied by `f = roster_rating_scale / 100`. Goals per point is `0.15 / f`; drift, vote step, vote noise, assessment noise, guest σ and the default σ₀ are all `× f`. Multiplying every stored rating-sized value by 10 and setting `f = 1` is a change of units. The replay therefore gives the old posterior × 10, up to the stored rounding, and the order of players (what the matchmaking uses) does not change.
 
@@ -39,7 +39,7 @@ The other order would show a legacy roster with 100-point labels and input limit
 
 **Limitation.** A roster where every base and seed was at most 10 on purpose (a 100-point roster of very weak players) is treated as legacy, exactly as the model already treated it. The calibration harness still reads the `scale` field of old exports.
 
-## 2. Cuenta vinculada (migration `20261211230000_player_accounts.sql`)
+## 2. Cuenta vinculada (migration `20261212120000_player_accounts.sql`)
 
 | Piece | Decision |
 |-------|----------|
@@ -70,7 +70,7 @@ The card keeps its pitch-green sticker look in both themes, framed in the player
 
 ## Verification
 
-All SQL suites run on a disposable `postgres:17-alpine` with the full migration chain (the T1 fixture is loaded right before `20261211220000`, which is then applied twice).
+All SQL suites run on a disposable `postgres:17-alpine` with the full migration chain (the T1 fixture is loaded right before `20261212110000`, which is then applied twice).
 
 - [x] **T1** `supabase/tests/hundred_point_scale.sql` with `hundred_point_scale_fixture.sql`: a 10-point roster and a 100-point roster with every timeline item (margins, votes, a guest match, a base edit, a reset, an assessment) recorded through the real RPCs before the migration.
   - Legacy roster: every rating-sized value equals 10 × the old one (means within 1e-5; σ and per-match means within the old 4-decimal rounding × 10, 0.0011). No value appears or disappears.

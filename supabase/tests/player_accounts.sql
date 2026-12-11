@@ -228,7 +228,9 @@ begin
     if has_function_privilege('anon', 'fulbo_parejo.' || v_fn, 'execute') then raise exception 'anon can execute %', v_fn; end if;
     if not has_function_privilege('authenticated', 'fulbo_parejo.' || v_fn, 'execute') then raise exception 'authenticated cannot execute %', v_fn; end if;
   end loop;
-  if has_schema_privilege('anon', 'fulbo_parejo', 'usage') then raise exception 'anon can use the schema'; end if;
+  -- 20261212130000_public_matches grants anon USAGE on the schema for get_public_match only;
+  -- anon must still reach nothing of the player accounts.
+  if has_table_privilege('anon', 'fulbo_parejo.player_accounts', 'select') then raise exception 'anon can read player_accounts'; end if;
 end;
 $test$;
 -- RLS is on and clients have no table grants.

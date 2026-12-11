@@ -3,7 +3,7 @@ import type { MatchDetails, MatchVerdict, PublicLineup, PublicMatch, PublicPlaye
 import { supabase } from './supabase'
 
 // Create, revoke and read public match links. With Supabase the data goes through the
-// fulbo_parejo RPCs (see supabase/migrations/20261212100000_public_matches.sql); without it the
+// fulbo_parejo RPCs (see supabase/migrations/20261212130000_public_matches.sql); without it the
 // demo keeps the links in this browser so the whole flow can be tried locally.
 type RpcClient = { rpc: (name: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: { code?: string; message?: string } | null }> }
 type LinkStorage = Pick<Storage, 'getItem' | 'setItem'>

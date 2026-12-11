@@ -1,5 +1,5 @@
 -- Fixture for hundred_point_scale.sql. Run it on the migration chain that stops
--- BEFORE 20261211220000_hundred_point_rating_scale.sql, then apply that migration
+-- BEFORE 20261212110000_hundred_point_rating_scale.sql, then apply that migration
 -- (twice, to prove it is idempotent) and the rest of the chain, then run
 -- hundred_point_scale.sql. It commits on purpose: the "before" snapshot must
 -- survive the migration. Only for disposable test databases.

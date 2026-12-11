@@ -15,7 +15,7 @@
 
 alter table fulbo_parejo.rosters add column if not exists rating_scale_upgraded_at timestamptz;
 comment on column fulbo_parejo.rosters.rating_scale_upgraded_at is
-  'When migration 20261211220000 converted this roster from the legacy 10-point scale to 100 points. NULL: it was never on the 10-point scale.';
+  'When migration 20261212110000 converted this roster from the legacy 10-point scale to 100 points. NULL: it was never on the 10-point scale.';
 
 -- 1. Convert legacy rosters. The criterion is the old roster_rating_scale body
 -- (every base and seed at most 10), evaluated inline so a re-run never sees a
@@ -65,7 +65,7 @@ alter table fulbo_parejo.matches drop constraint if exists matches_rating_scale_
 alter table fulbo_parejo.matches drop constraint if exists matches_rating_scale_hundred_check;
 alter table fulbo_parejo.matches add constraint matches_rating_scale_hundred_check check (rating_scale = 100);
 comment on column fulbo_parejo.matches.rating_scale is
-  'Always 100 since 20261211220000. Kept for clients and metrics that still read it.';
+  'Always 100 since 20261212110000. Kept for clients and metrics that still read it.';
 
 -- 3. The model has one scale. The function stays (same name and signature) so the
 -- replay code and its digest keep their shape; f = 1 makes every constant the
