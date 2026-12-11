@@ -139,7 +139,7 @@ export default function LandingPage({ onLogin, themeControl }: { onLogin: () => 
       </div>
     </section>
 
-    <footer className="landing-footer"><div className="landing-wrap"><p>FulboParejo · para el fútbol de los amigos</p></div></footer>
+    <footer className="landing-footer"><div className="landing-wrap"><p>FulboParejo · para el fútbol de los amigos · <a href="/privacidad" style={{ color: 'inherit' }}>Privacidad</a> · <a href="/borrar-cuenta" style={{ color: 'inherit' }}>Borrar cuenta</a></p></div></footer>
 
     <div className={stickyVisible ? 'landing-sticky visible' : 'landing-sticky'}><GoogleButton onLogin={onLogin} compact /></div>
   </div>
