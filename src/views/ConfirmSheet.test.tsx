@@ -64,4 +64,12 @@ describe('native confirmation dialogs', () => {
     const offenders = Object.entries(sources).filter(([, source]) => /\b(window|globalThis)\.confirm\(/.test(source)).map(([path]) => path)
     expect(offenders).toEqual([])
   })
+
+  it('every sheet or modal registers with the back gesture and swipe (useSheet or useBackLayer)', () => {
+    const offenders = Object.entries(sources)
+      .filter(([path]) => path.endsWith('.tsx'))
+      .filter(([, source]) => /className="modal-backdrop"|\.showModal\(/.test(source) && !/\buse(Sheet|BackLayer)\b[<(]/.test(source))
+      .map(([path]) => path)
+    expect(offenders).toEqual([])
+  })
 })

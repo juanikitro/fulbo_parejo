@@ -5,6 +5,7 @@ import { listNameMaxLength, parseWhatsAppList } from '../domain/whatsappList'
 import { positions, type Player, type Position } from '../domain/types'
 import { positionLabel } from '../data/catalog'
 import type { CreateOutcome } from '../lib/callupListCreate'
+import { useSheet } from '../lib/sheetGestures'
 
 export type ListApplyOptions = { rating: number; confidence: PriorConfidence; replace: boolean }
 
@@ -57,6 +58,8 @@ export default function WhatsAppListImport({ players, scale, rosterMean, hasSele
   const [failures, setFailures] = useState<ReadonlyMap<string, string>>(new Map())
   const [error, setError] = useState<string | null>(null)
   const dialog = useRef<HTMLElement>(null)
+  // Back gesture and swipe-down close the sheet like every other sheet, except while the list is being applied.
+  useSheet<HTMLElement>(() => { if (applying) return false; onClose() }, dialog)
   const titleId = useId()
   const byId = new Map(players.map((player) => [player.id, player]))
 
@@ -156,6 +159,7 @@ export default function WhatsAppListImport({ players, scale, rosterMean, hasSele
 
   return <div className="modal-backdrop" onMouseDown={() => { if (!applying) onClose() }}>
     <section ref={dialog} className="result-modal list-import-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} onMouseDown={(event) => event.stopPropagation()} onKeyDown={onKeyDown}>
+      <div className="sheet-grab" aria-hidden="true" />
       <div className="form-heading">
         <div><p className="eyebrow">CONVOCATORIA DESDE WHATSAPP · PASO {rows ? 2 : 1} DE 2</p><h2 id={titleId}>{rows ? 'Revisá la lista' : 'Pegá la lista del grupo'}</h2></div>
         <button type="button" aria-label="Cerrar" disabled={applying} onClick={onClose}>×</button>
