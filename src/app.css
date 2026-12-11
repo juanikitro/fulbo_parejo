@@ -800,3 +800,51 @@ kbd { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--fp-line-2); bo
 .contacts-button { min-height: var(--fp-tap); }
 .contact-queue { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; padding: 8px 12px; border-radius: var(--fp-r-md); background: var(--fp-surface-2); border: 1px solid var(--fp-line); color: var(--fp-ink-2); font-weight: 800; }
 .contact-queue-finish { min-height: var(--fp-tap); padding: 0 14px; border: 1px solid var(--fp-line-2); border-radius: var(--fp-r-md); background: var(--fp-surface); color: var(--fp-ink); font-weight: 800; cursor: pointer; }
+
+/* ---------- Mobile P2: view transitions, skeletons, sheet detents, keyboard-aware dock ---------- */
+/* Tab changes and the teams reveal: a short crossfade with a small slide. The fixed nav and dock get their own
+   names so they stay put instead of sliding with the page; reduced motion never starts a transition (see lib/viewTransition). */
+@keyframes fp-vt-out { to { opacity: 0; transform: translateY(-6px); } }
+@keyframes fp-vt-in { from { opacity: 0; transform: translateY(10px); } }
+::view-transition-old(root) { animation: fp-vt-out .12s ease-in both; }
+::view-transition-new(root) { animation: fp-vt-in .24s var(--fp-ease) both; }
+.bottom-nav { view-transition-name: fp-nav; }
+.callup-actions { view-transition-name: fp-dock; }
+::view-transition-group(fp-nav), ::view-transition-group(fp-dock),
+::view-transition-old(fp-nav), ::view-transition-new(fp-nav) { animation: none; }
+::view-transition-old(fp-dock):not(:only-child), ::view-transition-new(fp-dock):not(:only-child) { animation: none; }
+::view-transition-old(fp-dock):only-child { animation: fp-vt-out .12s ease-in both; }
+::view-transition-new(fp-dock):only-child { animation: fp-vt-in .24s var(--fp-ease) both; }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+
+/* Skeleton rows shaped like the squad and history cards. */
+.skeleton-list { display: grid; gap: 10px; }
+.skeleton-row {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr) 52px; align-items: center; gap: 12px; min-height: 64px; padding: 10px 12px;
+  border: 1px solid var(--fp-line); border-radius: var(--fp-r-md); background: var(--fp-surface-2);
+}
+.skeleton-row > i, .skeleton-row > b, .skeleton-row > em { display: block; border-radius: 999px; background: var(--fp-surface-3); }
+.skeleton-row > i { width: 40px; height: 40px; }
+.skeleton-row > b { height: 14px; width: 70%; }
+.skeleton-row > em { height: 24px; border-radius: var(--fp-r-sm); }
+.skeleton-block .skeleton-row > i, .skeleton-block .skeleton-row > b, .skeleton-block .skeleton-row > em {
+  background: linear-gradient(100deg, var(--fp-surface-3) 30%, var(--fp-line) 50%, var(--fp-surface-3) 70%); background-size: 220% 100%;
+  animation: fp-shimmer 1.3s linear infinite;
+}
+@keyframes fp-shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-block .skeleton-row > i, .skeleton-block .skeleton-row > b, .skeleton-block .skeleton-row > em { animation: none; background: var(--fp-surface-3); }
+}
+
+/* Sheet detents: short pickers open at half height; dragging the handle up expands them (lib/sheetGestures). */
+@media (max-width: 639px) {
+  .result-modal[data-detent='half']:not(dialog) { max-height: min(60dvh, 760px); overflow-y: auto; }
+}
+
+/* With interactive-widget=resizes-content the keyboard shrinks the viewport, so fixed bars would sit on top of the
+   focused field: hide the nav and the dock while a text field has focus on touch devices. */
+@media (pointer: coarse) {
+  body:has(:is(input:not([type='checkbox'], [type='radio'], [type='button'], [type='submit'], [type='range']), textarea, select):focus) :is(.bottom-nav, .callup-actions) { display: none; }
+}

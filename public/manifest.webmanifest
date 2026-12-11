@@ -7,6 +7,10 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone"],
+  "orientation": "portrait",
+  "categories": ["sports", "lifestyle", "utilities"],
+  "launch_handler": { "client_mode": "navigate-existing" },
   "background_color": "#f4f1e7",
   "theme_color": "#0d4c36",
   "icons": [

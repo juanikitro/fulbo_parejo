@@ -31,7 +31,7 @@ export function ConfirmSheet({ title, description, confirmLabel, cancelLabel = '
   const titleId = useId()
   const descriptionId = useId()
   const cancelRef = useRef<HTMLButtonElement>(null)
-  const sheet = useSheet<HTMLElement>(() => onResolve(false))
+  const sheet = useSheet<HTMLElement>(() => onResolve(false), undefined, { detent: 'half' })
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null

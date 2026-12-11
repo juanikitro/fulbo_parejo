@@ -56,6 +56,15 @@ desde WhatsApp solo aparecen en la app de Play después de regenerar el proyecto
 `appVersionCode` y subir un bundle nuevo. La web instalada (PWA) los toma al desplegar.
 Detalle en `docs/plans/2026-12-11-mobile-p1-launch-intents.md`.
 
+## Colores y orientación (P2)
+
+`android/twa-manifest.json` ahora fija `themeColorDark`, `navigationColorDark` y
+`navigationDividerColorDark` en `#08100b` (el fondo oscuro de la web, `--fp-bg` en modo oscuro) y
+`orientation` en `portrait`. Son datos del proyecto Android: el modo oscuro del sistema y la
+orientación solo cambian en la app de Play después de `regenerate`, subir `appVersionCode` y subir
+un bundle nuevo. La web instalada toma el `theme-color` oscuro, `orientation`, `categories` y
+`launch_handler` al desplegar. Detalle en `docs/plans/2026-12-11-mobile-p2-polish.md`.
+
 ## Versionado
 
 Cada subida a Play necesita un `versionCode` mayor. Editá en `android/twa-manifest.json`

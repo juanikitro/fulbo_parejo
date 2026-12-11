@@ -18,7 +18,7 @@ type Props = { player: Player; onClose: () => void; onOpenDetail: (player: Playe
 /** Quick look at a player from a long press on a callup chip; "Ver ficha" opens the full detail. */
 export function PlayerPreviewSheet({ player, onClose, onOpenDetail }: Props) {
   const { rating, uncertainty, positions } = describePlayerPreview(player)
-  const sheet = useSheet<HTMLElement>(onClose)
+  const sheet = useSheet<HTMLElement>(onClose, undefined, { detent: 'half' })
   const detailButton = useRef<HTMLButtonElement>(null)
   useEffect(() => { detailButton.current?.focus() }, [])
   return <div className="modal-backdrop" onMouseDown={onClose}>

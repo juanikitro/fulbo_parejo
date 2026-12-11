@@ -1,4 +1,5 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { chemistryPairsFromHistory, chemistryScores, type ChemistryPair, type PairChemistry } from './domain/chemistry'
 import { groupCallupPlayers } from './domain/callup'
 import { inferRatingScale, performanceLevels, type PerformanceRating, type RecordedResult } from './domain/elo'
@@ -12,6 +13,10 @@ import { describeMatchProposal } from './domain/matchmakingExplanation'
 import { noTeamAssignments, swapDraftPlayers, TeamAssignmentError, type DraftTeam, type TeamAssignments } from './domain/teamAssignments'
 import { openModalDialog, useBackLayer, useTabHistory } from './lib/backStack'
 import { useSheet } from './lib/sheetGestures'
+import { syncAppBadge } from './lib/appBadge'
+import { applyThemeColor } from './lib/themeColor'
+import { createViewTransition, prefersReducedMotion, scrollTopBehavior } from './lib/viewTransition'
+import { SkeletonRows } from './views/Skeleton'
 import { haptic } from './lib/haptics'
 import { advanceContactQueue, contactQueueProgress, createContactQueue, currentContact, type ContactQueue } from './lib/contactQueue'
 import { parseStartupIntent, resolveStartupIntent, stripStartupParams } from './lib/startupIntent'
@@ -113,7 +118,7 @@ function NavIcon({ tab }: { tab: 'squad' | 'match' | 'history' }) {
 }
 
 function TabLoader({ label = 'Cargando…', panel = false }: { label?: string; panel?: boolean }) {
-  return <section className={`${panel ? 'panel ' : ''}tab-loader`} role="status" aria-live="polite"><span aria-hidden="true">⚽</span><p>{label}</p></section>
+  return <SkeletonRows label={label} panel={panel} />
 }
 
 function NoticeToast({ message, onClose, action }: { message: string; onClose: () => void; action?: { label: string; onAction: () => void } }) {
@@ -438,6 +443,9 @@ function TeamSwapDialog({ teams, manual, selection, assignments, onClose, onSele
   </dialog>
 }
 
+// Tab changes and the teams reveal crossfade through the View Transitions API (flushSync commits React inside the callback).
+const viewTransition = createViewTransition(flushSync)
+
 type AppGuestMatchPlanner = (...args: [...Parameters<GuestMatchPlanner>, PairChemistry, TeamAssignments?]) => ReturnType<GuestMatchPlanner>
 
 export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirstRosterSaved }: { planGuestMatch?: AppGuestMatchPlanner; onFirstRosterSaved?: () => void }) {
@@ -463,7 +471,7 @@ export default function App({ planGuestMatch = defaultGuestMatchPlanner, onFirst
     const applyTheme = () => {
       const theme = themePreference === 'system' ? (media.matches ? 'dark' : 'light') : themePreference
       document.documentElement.dataset.theme = theme
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0c1510' : '#0d4c36')
+      applyThemeColor(document, theme)
     }
     applyTheme()
     if (themePreference === 'system') media.addEventListener('change', applyTheme)
@@ -550,7 +558,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
 }) {
   const installPrompt = useInstallPrompt(userId)
   const [tab, setTab] = useState<Tab>('match')
-  const navigateTab = useTabHistory(tab, setTab, isTab, 'match')
+  const transitionTab = useCallback((next: Tab) => viewTransition(() => setTab(next)), [])
+  const navigateTab = useTabHistory(tab, transitionTab, isTab, 'match')
   const { confirm, confirmSheet } = useConfirm()
   const [rosterLoading, setRosterLoading] = useState(true)
   const [rosterId, setRosterId] = useState<string | null>(null)
@@ -763,6 +772,10 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const assignments = fixedAssignments
   const selectedGuests = guests.filter((guest) => selected.has(guest.id))
   const match = guestProposal ?? proposal
+  // The home-screen badge marks a built match whose result is not saved yet; saving, discarding, switching roster and signing out all drop the proposal or unmount this component.
+  const matchPending = match !== null
+  useEffect(() => { void syncAppBadge(matchPending) }, [matchPending])
+  useEffect(() => () => { void syncAppBadge(false) }, [])
   const officialProposal = canManageRatings && canRecordMatchProposal(match) ? match : null
   // A mixed (roster + guest) proposal is recordable but never "official" for rating displays and explanations.
   const recordableMatch = canManageRatings ? guestProposal ?? officialProposal : null
@@ -899,12 +912,10 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     try {
       if (selectedGuests.length) {
         const next = createGuestMatchProposal(selectedPlayers, selectedGuests, (roster, guests) => planGuestMatch(roster, guests, chemistry, assignments))
-        discardProposal()
-        setGuestProposal(next)
+        viewTransition(() => { discardProposal(); setGuestProposal(next) })
       } else {
         const next = createMatchProposal(selectedPlayers, chemistry, chemistryScores(chemistryPairs, { sufficientEvidenceOnly: true }), assignments)
-        discardProposal()
-        setProposal(next); setBalancedProposal(next)
+        viewTransition(() => { discardProposal(); setProposal(next); setBalancedProposal(next) })
       }
       haptic('success')
       setAssignmentError(null)
@@ -1115,16 +1126,22 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const archive = async (player: Player) => {
     if (!canManageRatings) return
     const generation = rosterGeneration.current
+    // Optimistic: the row leaves the squad right away and comes back with an error toast if the save fails.
+    const setPlayerArchived = (archived: boolean) => setPlayers((current) => current.map((entry) => entry.id === player.id ? { ...entry, archived } : entry))
+    setPlayerArchived(true)
     try {
       await setArchived(player.id, true)
       if (generation !== rosterGeneration.current) return
       setUndo({ message: `${player.name} archivado.`, onUndo: () => void restorePlayer(player.id) })
-      setPlayers((current) => current.map((entry) => entry.id === player.id ? { ...entry, archived: true } : entry))
       setSelected((current) => { const next = new Set(current); next.delete(player.id); return next })
       setFixedAssignments((current) => { const next = new Map(current); next.delete(player.id); return next })
       setAssignmentError(null)
       discardProposal()
-    } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo archivar el jugador.') }
+    } catch (error) {
+      if (generation !== rosterGeneration.current) return
+      setPlayerArchived(false)
+      setMessage(error instanceof Error ? error.message : 'No se pudo archivar el jugador.')
+    }
   }
   const refreshMatchData = async (id: string, generation: number) => {
     if (generation !== rosterGeneration.current) return false
@@ -1181,12 +1198,17 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const restorePlayer = async (playerId: string) => {
     const generation = rosterGeneration.current
     setUndo(null)
+    const setPlayerArchived = (archived: boolean) => setPlayers((current) => current.map((entry) => entry.id === playerId ? { ...entry, archived } : entry))
+    setPlayerArchived(false) // optimistic, rolled back below when the save fails
     try {
       await setArchived(playerId, false)
       if (generation !== rosterGeneration.current) return
-      setPlayers((current) => current.map((entry) => entry.id === playerId ? { ...entry, archived: false } : entry))
       discardProposal()
-    } catch (error) { if (generation === rosterGeneration.current) setMessage(error instanceof Error ? error.message : 'No se pudo recuperar al jugador.') }
+    } catch (error) {
+      if (generation !== rosterGeneration.current) return
+      setPlayerArchived(true)
+      setMessage(error instanceof Error ? error.message : 'No se pudo recuperar al jugador.')
+    }
   }
   const deleteHistoryEntry = async (entry: HistoryEntry) => {
     if (!canManageRatings || !rosterId || !await confirm({ title: '¿Borrar este partido?', description: 'Se recalcularán las medias.', confirmLabel: 'Borrar partido', destructive: true })) return
@@ -1378,7 +1400,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     {accountOpen && <AccountDialog busy={saving} onClose={() => setAccountOpen(false)} onSignOut={() => void logout()} loadPreview={loadAccountDeletionPreview} onDelete={deleteAccount} />}
     {accessOpen && <RosterAccessDialog actorRole={rosterRole} entries={accessEntries} loading={accessLoading} loadError={accessLoadError} inviteError={accessActionError} inviting={inviting} actionUserId={actionUserId} onClose={closeAccess} onInvite={(role) => void invite(role)} onChangeRole={(entry, role) => void changeAccess(entry, role)} onRemove={(entry) => void changeAccess(entry, 'remove')} onTransfer={(entry) => void changeAccess(entry, 'transfer')} />}
     {confirmSheet}
-    <nav className="bottom-nav" aria-label="Secciones">{([['squad', 'Plantel'], ['match', 'Nuevo partido'], ['history', 'Historial']] as const).map(([key, label]) => <button type="button" className={tab === key ? 'active' : ''} aria-current={tab === key ? 'page' : undefined} key={key} onClick={() => navigateTab(key)}><NavIcon tab={key} />{label}</button>)}</nav>
+    <nav className="bottom-nav" aria-label="Secciones">{([['squad', 'Plantel'], ['match', 'Nuevo partido'], ['history', 'Historial']] as const).map(([key, label]) => <button type="button" className={tab === key ? 'active' : ''} aria-current={tab === key ? 'page' : undefined} key={key} onClick={() => { if (key === tab) window.scrollTo({ top: 0, behavior: scrollTopBehavior(prefersReducedMotion()) }); else navigateTab(key) }}><NavIcon tab={key} />{label}</button>)}</nav>
     </>}
     {rosterSwitchTarget && <RosterSwitchConfirm
       onCancel={() => setRosterSwitchTarget(null)}
