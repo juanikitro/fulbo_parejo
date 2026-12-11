@@ -20,10 +20,10 @@ Source of truth for each item: `docs/mobile-first.md`, section "Improvement back
 
 | ID | Specs | Route | Status | Commit |
 |----|-------|-------|--------|--------|
-| T1 | S1, S2, S4 | delegated writer (parallel with T2) | pending | |
-| T2 | S3 | delegated writer (parallel with T1) | pending | |
-| T3 | S5 | delegated writer | pending | |
-| T4 | S6 | delegated writer | pending | |
+| T1 | S1, S2, S4 | delegated writer (parallel with T2) | done | 45ca39a |
+| T2 | S3 | delegated writer (parallel with T1) | done | 23e8798 |
+| T3 | S5 | delegated writer (parallel with T4; owns App.tsx) | in progress | |
+| T4 | S6 | delegated writer (parallel with T3; views only, parent wires App.tsx) | in progress | |
 | T5 | S7 | delegated writer | pending | |
 | T6 | S8 | delegated writer | pending | |
 | T7 | S9 | coordinator inline | pending | |
@@ -32,3 +32,5 @@ Source of truth for each item: `docs/mobile-first.md`, section "Improvement back
 
 - L1 (2026-12-11, user): "orquesta el desarrollo de las 3 propuestas, empezando por 0, desp 1 y ultimo 2. al final integra todo, mergea y despliega"
 - L2: route evidence. Writers delegated for context (22 items, `src/App.tsx` 1236 lines) and parallelism where edit surfaces are disjoint (T1 owns `App.tsx`; T2 owns `public/sw.js` and new offline files). Baseline: 53 files / 278 tests passing on `origin/main` be79d69.
+- L3: T2 review fix by parent: `sw.js` no longer caches the HTML fallback Caddy returns for a missing `/assets/*` file (test added). Risk T2: item 5 (service worker intercepts navigations).
+- L4: P0 browser smoke (Orca, demo mode, 390x844 mobile): tab switch + back returns to previous tab; edit sheet closes on back (state restored); touch swipe of 250 px on `.sheet-grab` dismisses; archive shows "Juani archivado. Deshacer" and undo restores (12→8→9 cards). One Orca trusted click did not register once and was not reproducible afterwards. Note: the repo tests run in `environment: 'node'` (no jsdom); writers test pure logic plus thin React bindings.

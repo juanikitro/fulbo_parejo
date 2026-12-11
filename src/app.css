@@ -378,7 +378,7 @@ html[data-theme='dark'] .team-card .team-player { border-top-color: #ffffff12; }
 .pitch-player span { width: 31px; height: 31px; border: 2px solid #fbf9ec; box-shadow: 0 4px 10px -2px #06200f99; }
 .pitch-player.secondary-role span { border-style: dashed; }
 .pitch-player small { max-width: 70px; padding: 1px 6px; border-radius: 999px; background: #08281999; text-shadow: none; font-size: 10px; }
-.pitch-panel .panel-heading > button {
+.pitch-panel .panel-heading button {
   background: var(--fp-surface-2); color: var(--fp-ink-2); border: 1px solid var(--fp-line); box-shadow: var(--fp-shadow-sm);
 }
 
@@ -769,4 +769,29 @@ kbd { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--fp-line-2); bo
 .notice-toast .notice-toast-action {
   width: auto; height: auto; min-height: 44px; padding: 0 12px; border-radius: 12px; background: var(--fp-select); color: var(--fp-select-ink);
   font-size: 13px; font-weight: 800; touch-action: manipulation;
+}
+
+/* ---------- Mobile P1: gestures (drag between teams, long-press preview, share image) ---------- */
+.pitch-share-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.pitch-share-actions button { min-height: var(--fp-tap); }
+/* Long-pressable and draggable items: no native callout or text selection mid-gesture; vertical page scroll still works. */
+.player-chip, .team-card .team-player {
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation;
+}
+.team-card .team-player { touch-action: pan-y; }
+.team-card .team-player.drag-lifted {
+  position: relative; z-index: 5; pointer-events: none; border-radius: var(--fp-r-sm);
+  background: var(--fp-surface); color: var(--fp-ink); box-shadow: var(--fp-shadow-lg); transition: none; animation: none; cursor: grabbing;
+}
+.team-card .team-player.drag-target { border-radius: var(--fp-r-sm); outline: 3px solid var(--fp-select-line); outline-offset: 1px; background: var(--fp-select); color: var(--fp-select-ink); }
+.player-preview-sheet { display: grid; gap: 14px; align-content: start; width: min(100%, 420px); }
+.player-preview-heading { display: flex; align-items: center; gap: 12px; }
+.player-preview-heading span { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; font-size: 20px; color: #fffdf7; text-shadow: 0 1px 2px #0000008c; }
+.player-preview-heading h2 { margin: 0; }
+.player-preview-facts { display: grid; gap: 8px; margin: 0; }
+.player-preview-facts > div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--fp-r-sm); background: var(--fp-surface-2); }
+.player-preview-facts dt { color: var(--fp-muted); font-weight: 700; }
+.player-preview-facts dd { margin: 0; font: 600 16px var(--fp-mono); }
+@media (prefers-reduced-motion: reduce) {
+  .team-card .team-player.drag-lifted { box-shadow: var(--fp-shadow-md); }
 }
