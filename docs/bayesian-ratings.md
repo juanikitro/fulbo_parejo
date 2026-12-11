@@ -43,6 +43,14 @@ Adaptive binary insertion, starting from the current order. Each new player is f
 - `rating_offset` now holds the change in that player's mean in that match.
 - Before recomputing, the old Elo values are copied to `player_elo_backup` and `match_participant_elo_backup`. These tables are private, with RLS on and no grants. They allow a manual rollback.
 - Backfill: every roster is replayed at the end of the migration.
+- Pre-flight before production: the backfill aborts the whole migration if a completed match lacks a team or references a deleted player (the old Elo replay failed the same way). Check first with:
+  ```sql
+  select m.id from fulbo_parejo.matches m
+  where m.status = 'completed' and (
+    not exists (select 1 from fulbo_parejo.match_participants p where p.match_id = m.id and p.team = 1)
+    or not exists (select 1 from fulbo_parejo.match_participants p where p.match_id = m.id and p.team = 2));
+  ```
+  Completed matches without a `match_results` row are skipped, as before.
 
 ## Verification
 
@@ -56,6 +64,7 @@ Adaptive binary insertion, starting from the current order. Each new player is f
   - Validation and permissions.
 - [x] `rating_timeline.sql`, `match_history_substitutions*.sql` and `roster_lifecycle.sql` were adapted to the model's invariants instead of Elo numbers. They pass on PostgreSQL 17 with the full migration chain.
 - [x] Vitest covers the priors, the sorter, ladder mapping, previews, the repository, and the demo.
+- [x] Independent verification: a separate reference implementation matched the SQL replay exactly, the backfill ran on seeded pre-existing Elo history (legacy null ordering, base edits, resets, archived players, 10-point roster), and security probes passed (internal functions and backup tables are closed to clients; assessment input validation holds).
 - [x] Browser check in demo mode, desktop and 390 px: creating a player in each mode, the full keyboard assessment flow, applying it, and the player detail.
 
 ## Limitations
