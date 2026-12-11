@@ -73,8 +73,8 @@ export default function PlayerAccountLink({ rosterId, player }: Props) {
       </span>}
     </div>
     {status === undefined ? <p className="muted" role="status">Cargando cuenta…</p>
-      : linked ? <p className="account-link-copy"><strong>{status.displayName}</strong> ve su ficha, su evolución y sus partidos. No ve al resto del plantel.</p>
-      : <p className="account-link-copy">Mandale a {player.name} un enlace personal: entra con Google y ve sólo su ficha, su evolución y sus partidos.{status && !expired && status.inviteExpiresAt ? ` El enlace actual vence el ${day(status.inviteExpiresAt)}.` : ''}</p>}
+      : linked ? <p className="account-link-copy"><strong>{status.displayName}</strong> ve su ficha, su evolución y sus partidos, y arma equipos como Jugador del plantel. No ve las medias del resto ni puede guardar partidos.</p>
+      : <p className="account-link-copy">Mandale a {player.name} un enlace personal: entra con Google, ve su ficha, su evolución y sus partidos, y queda como Jugador del plantel para armar equipos.{status && !expired && status.inviteExpiresAt ? ` El enlace actual vence el ${day(status.inviteExpiresAt)}.` : ''}</p>}
     {link && <div className="account-link-share">
       <label className="account-link-url">Enlace para {player.name}<input readOnly value={link} onFocus={(event) => event.currentTarget.select()} /></label>
       <div className="account-link-actions">

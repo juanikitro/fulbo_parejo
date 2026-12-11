@@ -35,7 +35,7 @@ export default function MyPlayerPage({ token, themeControl, onOpenRoster, onLogo
       // a re-run of this effect (StrictMode, token unchanged) waits for the same attempt.
       if (token && !acceptance.current) {
         acceptance.current = acceptPlayerLink(token).then((playerId) => {
-          setNotice('¡Listo! Tu cuenta quedó vinculada a tu ficha.')
+          setNotice('¡Listo! Tu cuenta quedó vinculada a tu ficha. Desde "Ir a planteles" también podés armar equipos como Jugador.')
           return playerId
         }, (acceptError) => {
           setError(errorText(acceptError, 'No se pudo vincular tu ficha.'))

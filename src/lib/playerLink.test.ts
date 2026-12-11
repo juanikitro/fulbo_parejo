@@ -25,6 +25,7 @@ describe('player link', () => {
     const text = new URL(buildWhatsAppPlayerLinkUrl(url, 'Ana')).searchParams.get('text')!
     expect(text).toContain('Ana')
     expect(text).toContain(url)
+    expect(text).toContain('armar equipos con el plantel')
   })
 
   it('keeps the token across the Google redirect and clears it', () => {
