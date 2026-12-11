@@ -1,0 +1,51 @@
+/* Swipe actions on squad/history rows and pull to refresh. Unlayered: keep selectors on the new classes. */
+
+.swipe-row { position: relative; overflow: hidden; border-radius: var(--fp-r-lg); }
+.swipe-surface { position: relative; z-index: 1; touch-action: pan-y; transition: transform var(--fp-fast, .18s) ease-out; }
+.swipe-row[data-dragging] > .swipe-surface { transition: none; }
+
+.swipe-actions { position: absolute; inset-block: 0; z-index: 0; display: flex; width: 88px; visibility: hidden; }
+.swipe-actions-start { inset-inline-start: 0; }
+.swipe-actions-end { inset-inline-end: 0; }
+.swipe-row[data-swipe='start'] > .swipe-actions-start,
+.swipe-row[data-swipe='end'] > .swipe-actions-end { visibility: visible; }
+
+.swipe-action {
+  flex: 1; min-width: 44px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 0;
+  font: 800 13px var(--fp-font); letter-spacing: 0; cursor: pointer;
+}
+.swipe-action-edit { background: var(--fp-select); color: var(--fp-select-ink); }
+.swipe-action-danger { background: var(--fp-danger); color: var(--fp-on-brand); }
+.swipe-action:disabled { opacity: .5; cursor: default; }
+.swipe-action:focus-visible { outline: 3px solid var(--fp-accent); outline-offset: -3px; }
+
+/* history rows: the <li> becomes the clipping wrapper, the inner card keeps the previous look */
+.history li.swipe-row { display: block; padding: 0; border: 0; background: none; }
+.history-card {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+  padding: 14px 8px 14px 14px; border: 1px solid var(--fp-line); border-radius: var(--fp-r-lg); background: var(--fp-surface-2);
+}
+.history-card > div:first-child > span { font-weight: 800; font-size: 14px; }
+
+/* pull to refresh */
+.pull-indicator {
+  display: flex; align-items: center; justify-content: center; gap: 8px; height: var(--pull, 0px); overflow: hidden;
+  color: var(--fp-muted); font: 700 13px var(--fp-font); transition: height .2s ease-out;
+}
+.pull-indicator[data-status='pulling'], .pull-indicator[data-status='ready'] { transition: none; }
+.pull-indicator > i {
+  display: grid; width: 20px; height: 20px; place-items: center; flex: none; font-style: normal; line-height: 1;
+  transition: transform .15s ease-out;
+}
+.pull-indicator[data-status='pulling'] > i::before, .pull-indicator[data-status='ready'] > i::before { content: '↓'; font-size: 18px; }
+.pull-indicator[data-status='ready'] > i { transform: rotate(180deg); color: var(--fp-ink); }
+.pull-indicator[data-status='refreshing'] > i {
+  border: 2px solid var(--fp-line-2); border-top-color: var(--fp-brand-a); border-radius: 50%; animation: pull-spin .8s linear infinite;
+}
+html[data-theme='dark'] .pull-indicator[data-status='refreshing'] > i { border-top-color: var(--fp-select-line); }
+@keyframes pull-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .swipe-surface, .pull-indicator, .pull-indicator > i { transition: none; }
+  .pull-indicator[data-status='refreshing'] > i { animation: none; }
+}

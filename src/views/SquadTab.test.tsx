@@ -31,3 +31,22 @@ it('shows uncertainty with a certainty badge and gates the assessment on three p
   expect(html).toContain('Confiable')
   expect(html).toContain('Recién llegado')
 })
+
+it('renders swipe action buttons and keeps the visible edit and archive buttons', () => {
+  const players: Player[] = [{ id: 'ana', name: 'Ana', baseRating: 9, learnedRating: 4, eloSeed: 9, icon: '⚽', color: '#000000' }]
+  const noop = () => {}
+  const html = renderToStaticMarkup(<SquadTab players={players} activePlayers={players} latestOffsets={new Map()}
+    onCreatePlayer={noop} onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} onAssessRatings={noop} />)
+  expect(html).toContain('aria-label="Editar Ana"')
+  expect(html).toContain('aria-label="Archivar Ana"')
+  expect(html).toMatch(/swipe-action-danger[^>]*>Archivar</)
+  expect(html).toMatch(/swipe-action-edit[^>]*>Editar</)
+  expect(html).not.toContain('pull-indicator')
+})
+
+it('shows the pull indicator only when a refresh handler is provided', () => {
+  const noop = () => {}
+  const html = renderToStaticMarkup(<SquadTab players={[]} activePlayers={[]} latestOffsets={new Map()}
+    onCreatePlayer={noop} onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} onAssessRatings={noop} onRefresh={async () => {}} />)
+  expect(html).toContain('pull-indicator')
+})
