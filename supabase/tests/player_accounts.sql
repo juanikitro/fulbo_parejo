@@ -1,7 +1,7 @@
 -- Apply the production migration chain to an isolated database before running this file.
 -- Linked player accounts: a DT links a Jugador to a Google account with a one-player
 -- link; the linked account reads only its own player through RPCs. Denial cases
--- prove it can read nothing else (other players' ratings, matches, roster access).
+-- prove it can read nothing else (other players' ratings, matches, roster access lists).
 \set ON_ERROR_STOP on
 begin;
 insert into auth.users(id, raw_user_meta_data) values
@@ -167,8 +167,10 @@ begin
   select count(*) into v_count from fulbo_parejo.match_guests; if v_count <> 0 then raise exception 'linked account reads guests'; end if;
   perform pg_temp.expect_error('select count(*) from fulbo_parejo.player_accounts', 'permission denied');
   perform pg_temp.expect_error('select count(*) from fulbo_parejo.player_rating_events', 'permission denied');
-  if fulbo_parejo.get_roster_role(roster) is not null then raise exception 'a player link must not grant roster access'; end if;
-  if exists (select 1 from fulbo_parejo.proposal_roster_catalog(roster)) then raise exception 'a player link must not open the catalog'; end if;
+  -- Since 20261212140000_player_link_grants_player_role the link also makes the account a Jugador:
+  -- it plans through the catalog, but still reads no ratings, matches or other cards.
+  if fulbo_parejo.get_roster_role(roster) is distinct from 'player' then raise exception 'a player link must grant the Jugador role'; end if;
+  if not exists (select 1 from fulbo_parejo.proposal_roster_catalog(roster)) then raise exception 'a linked Jugador must see the catalog'; end if;
   perform pg_temp.expect_error(format('select * from fulbo_parejo.list_player_accounts(%L)', roster), 'permiso');
   perform pg_temp.expect_error(format('select fulbo_parejo.unlink_player_account(%L)', beto), 'permiso');
   if exists (select 1 from fulbo_parejo.list_roster_access(roster)) then raise exception 'linked account lists roster access'; end if;
