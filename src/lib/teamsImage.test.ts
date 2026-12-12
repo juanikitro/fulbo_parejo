@@ -40,6 +40,30 @@ describe('layoutTeamsImage', () => {
     }
   })
 
+  it('draws both pitches with every player where the board places them', () => {
+    const pitches: TeamsImageInput['pitches'] = [
+      [{ label: 'Ana', icon: '🧤', color: '#2f9e44', left: 50, top: 90 }, { label: 'Beto (MC)', icon: '⚽', color: '#1971c2', left: 50, top: 46 }],
+      [{ label: 'Dani', icon: '👟', color: '#e8590c', left: 18, top: 24 }],
+    ]
+    const plain = layoutTeamsImage(input)
+    const withPitch = layoutTeamsImage({ ...input, pitches })
+    expect(withPitch.height).toBeGreaterThan(plain.height + 600)
+    const all = texts(withPitch.ops)
+    for (const expected of ['🧤', 'Ana', '⚽', 'Beto (MC)', '👟', 'Dani']) expect(all).toContain(expected)
+    const dots = withPitch.ops.filter((op) => op.kind === 'circle' && op.r < 40)
+    expect(dots).toHaveLength(3)
+    // A goalkeeper (top 90 %) stands below a forward (top 24 %), and each team on its own half of the image.
+    const [keeper, midfielder, forward] = dots
+    expect(keeper.kind === 'circle' && midfielder.kind === 'circle' && keeper.y > midfielder.y).toBe(true)
+    expect(keeper.kind === 'circle' && forward.kind === 'circle' && keeper.x < withPitch.width / 2 && forward.x > withPitch.width / 2).toBe(true)
+    for (const op of withPitch.ops) if (op.kind !== 'rect') {
+      expect(op.y).toBeLessThanOrEqual(withPitch.height)
+      expect(op.x).toBeGreaterThanOrEqual(0)
+      expect(op.x).toBeLessThanOrEqual(withPitch.width)
+    }
+    expect(plain.ops.some((op) => op.kind === 'circle')).toBe(false)
+  })
+
   it('uses brand font stacks with system fallbacks', () => {
     const fonts = layoutTeamsImage(input).ops.flatMap((op) => op.kind === 'text' ? [op.font] : [])
     expect(fonts.every((font) => /system-ui|sans-serif/.test(font))).toBe(true)

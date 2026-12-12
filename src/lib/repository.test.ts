@@ -63,6 +63,18 @@ describe('toHistoryEntries', () => {
     }])
   })
 
+  it('keeps the rating after the match and its uncertainty when the row carries them', () => {
+    const [entry] = toHistoryEntries([{
+      id: 'match-3', created_at: '2026-12-11T20:00:00.000Z', match_results: { outcome: 'team_one', goal_difference: 1 },
+      match_participants: [
+        { team: 1, ordinal: 0, rating_offset: '-0.24', rating_after: '52.3100', rating_sd_after: '4.1200', performance_rating: -1, players: { id: 'darda', name: 'Darda' } },
+        { team: 2, ordinal: 0, rating_offset: '0.1', rating_after: null, rating_sd_after: null, performance_rating: 0, players: { id: 'juani', name: 'Juani' } },
+      ],
+    }] as unknown as Parameters<typeof toHistoryEntries>[0])
+    expect(entry.playerOffsets[0]).toMatchObject({ playerId: 'darda', offset: -0.24, ratingAfter: 52.31, ratingSdAfter: 4.12 })
+    expect(entry.playerOffsets[1]).toMatchObject({ playerId: 'juani', ratingAfter: null, ratingSdAfter: null })
+  })
+
   it('uses each player’s most recent match offset', () => {
     const history: HistoryEntry[] = [
       { id: 'new', createdAt: '2026-07-31T13:00:00.000Z', outcome: 'team_one', goalDifference: null, playerOffsets: [{ playerId: 'nico', playerName: 'Nico', offset: 0.18, performanceRating: 0 }] },

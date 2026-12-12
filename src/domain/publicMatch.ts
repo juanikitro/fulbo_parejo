@@ -1,6 +1,7 @@
 import { CHEMISTRY_CONFIDENCE_MATCHES, type ChemistryPair } from './chemistry'
 import { assignLineups } from './lineup'
 import type { GuestMatchProposal, MatchDisplayPlayer } from './matchGuests'
+import type { MatchForecast } from './ratingExplanation'
 import { operationalRating, positionLine, type MatchProposal, type Player, type Position, type PositionLine } from './types'
 
 // The public match page shows a frozen snapshot: names, visual identity and assigned positions.
@@ -10,7 +11,11 @@ export type PublicTeam = { name: string; players: PublicPlayer[] }
 export type PublicLineup = { teams: [PublicTeam, PublicTeam]; unassigned: PublicPlayer | null }
 export type MatchVerdict = 'calcado' | 'parejo' | 'picante'
 export type Partnership = [string, string] | null
-export type PublicReading = { verdict: MatchVerdict; partnerships: [Partnership, Partnership] }
+/** Who arrives as favourite, as closed categories only: the public link never carries numbers. */
+export type FavouriteEdge = 'leve' | 'claro' | 'amplio'
+export type Favourite = { team: 0 | 1; edge: FavouriteEdge }
+/** favourite is absent on links created before it existed; null means no favourite. */
+export type PublicReading = { verdict: MatchVerdict; partnerships: [Partnership, Partnership]; favourite?: Favourite | null }
 export type MatchDetails = { venue: string; date: string; time: string }
 export type PublicMatch = {
   venue: string | null
@@ -75,12 +80,37 @@ function partnership(players: readonly SourcePlayer[], pairs: readonly Chemistry
   return [first, second]
 }
 
-export function buildPublicReading(proposal: SourceProposal, pairs: readonly ChemistryPair[]): PublicReading {
+// Expected margin in goals. The first cut, 2.5 rating points per player (0.375 goals), is the one that
+// separates "parejo" from "picante", so a favourite never contradicts the verdict copy.
+const FAVOURITE_CUTS: readonly [number, FavouriteEdge][] = [[2, 'amplio'], [1, 'claro'], [0.375, 'leve']]
+const ROUNDING = 1e-9
+
+export function favouriteFromForecast(forecast: MatchForecast | null): Favourite | null {
+  if (!forecast) return null
+  const margin = Math.abs(forecast.expectedMargin)
+  const edge = FAVOURITE_CUTS.find(([cut]) => margin >= cut - ROUNDING)?.[1]
+  return edge ? { team: forecast.expectedMargin > 0 ? 0 : 1, edge } : null
+}
+
+const hypeCopy: Record<FavouriteEdge, (favourite: string, underdog: string) => string> = {
+  leve: (fav, dog) => `${fav} llega con un toque de ventaja en los papeles… pero los papeles no juegan. ${dog} huele el batacazo.`,
+  claro: (fav, dog) => `${fav} llega con chapa de favorito. ${dog} sale a romper el pronóstico y a callar bocas.`,
+  amplio: (fav, dog) => `${fav} es candidato firme. Si ${dog} da el golpe, es el batacazo del año.`,
+}
+
+/** The spicy line about the favourite, for the public page and the share text; null without a favourite. */
+export function favouriteHype(names: readonly [string, string], favourite: Favourite | null | undefined) {
+  return favourite ? hypeCopy[favourite.edge](names[favourite.team], names[favourite.team === 0 ? 1 : 0]) : null
+}
+
+/** forecast: pass it (null when unknown) to record the favourite; omit it for the previous two-field reading. */
+export function buildPublicReading(proposal: SourceProposal, pairs: readonly ChemistryPair[], forecast?: MatchForecast | null): PublicReading {
   const verdict = 'balanceGap' in proposal
     ? verdictFromGap(proposal.balanceGap, Math.max(proposal.teamOne.players.length, proposal.teamTwo.players.length))
     : 'parejo'
   const players = (team: { players: readonly SourcePlayer[] }) => team.players
-  return { verdict, partnerships: [partnership(players(proposal.teamOne), pairs), partnership(players(proposal.teamTwo), pairs)] }
+  const reading: PublicReading = { verdict, partnerships: [partnership(players(proposal.teamOne), pairs), partnership(players(proposal.teamTwo), pairs)] }
+  return forecast === undefined ? reading : { ...reading, favourite: favouriteFromForecast(forecast) }
 }
 
 const weekdays = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
@@ -167,8 +197,12 @@ export function describePublicReading(lineup: PublicLineup, reading: PublicReadi
     const [label, description] = traitCopy[trait(own, rival)]
     return { trait: label, description, partnership: pair ? `Dupla con historia: ${pair[0]} y ${pair[1]} ya se conocen de memoria.` : null }
   }
+  const hype = favouriteHype([one.name, two.name], reading.favourite)
+  const verdict = verdictCopy[reading.verdict]
   return {
-    ...verdictCopy[reading.verdict],
+    ...verdict,
+    // With a favourite, "nadie llega de favorito" would contradict the forecast line.
+    ...(hype ? { tagline: reading.verdict === 'picante' ? verdict.tagline : 'Equipos armados con lupa, pero los papeles ya eligieron favorito.', forecast: `Pronóstico: ${hype}` } : {}),
     duels: duels(lineup.teams),
     teams: [team(one, two, reading.partnerships[0]), team(two, one, reading.partnerships[1])],
   }

@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { chemistryPairsFromHistory, chemistryScores, type ChemistryPair, type PairChemistry } from './domain/chemistry'
 import { groupCallupPlayers } from './domain/callup'
@@ -6,14 +6,13 @@ import { RATING_MIN, RATING_SCALE, performanceLevels, type PerformanceRating, ty
 import { buildSubstitutionDraft, type SubstitutionSlot } from './domain/historySubstitutions'
 import { parseInitialRating, requestedBaseRating } from './domain/initialRating'
 import { createMatchProposal, findComparableSwap } from './domain/matchmaking'
-import { assignLineups } from './domain/lineup'
 import { planGuestMatch as defaultGuestMatchPlanner, projectDraftShare } from './domain/matchFlow'
 import { addMatchGuest, canRecordMatchProposal, createGuestMatchProposal, type GuestMatchPlanner, type GuestMatchProposal, type MatchGuest } from './domain/matchGuests'
 import { describeMatchProposal } from './domain/matchmakingExplanation'
 import { nextCallupSelection, type ApplyPlan } from './domain/callupListReview'
 import { createListedPlayers, type CreateOutcome } from './lib/callupListCreate'
 import type { ListApplyOptions } from './views/WhatsAppListImport'
-import { formatMatchHeader, type MatchDetails } from './domain/publicMatch'
+import { favouriteFromForecast, favouriteHype, formatMatchHeader, type MatchDetails } from './domain/publicMatch'
 import { noTeamAssignments, swapDraftPlayers, TeamAssignmentError, type DraftTeam, type TeamAssignments } from './domain/teamAssignments'
 import { openModalDialog, useBackLayer, useTabHistory } from './lib/backStack'
 import { useSheet } from './lib/sheetGestures'
@@ -29,13 +28,16 @@ import { useDragSwap, type DragItem } from './lib/dragSwap'
 import { useWakeLock } from './lib/wakeLock'
 import { renderTeamsImage, shareMatchImage } from './lib/teamsImage'
 import { PlayerPreviewSheet } from './views/PlayerPreviewSheet'
+import { pitchCoordinates, pitchLabel, pitchLineup, type PitchTeam } from './lib/pitch'
+import { MatchForecastPanel } from './views/MatchForecast'
+import { forecastProposal } from './domain/ratingExplanation'
 import { useConfirm } from './views/ConfirmSheet'
 import { GoalStepper } from './views/GoalStepper'
 import { TeamAssignmentControls } from './views/TeamAssignmentControls'
 import { CallupGroupChips } from './views/CallupGroupChips'
 import HistorySubstitutions from './views/HistorySubstitutions'
 import { certaintyLabel, certaintyLevel, priorHint, resolvePrior, type PriorConfidence, type PriorMode } from './domain/initialRating'
-import { isGoalkeeper, operationalRating, type MatchProposal, type Player, type Position, type Team } from './domain/types'
+import { operationalRating, type MatchProposal, type Player, type Position, type Team } from './domain/types'
 import type { ProposalPlayer } from './domain/matchProposalContract'
 import { playerColors, playerIcons } from './data/catalog'
 import { formatMatchShareText, formatMatchShareTitle, formatSharedPlayerName } from './lib/matchShare'
@@ -324,34 +326,10 @@ function RatingInfo({ onClose }: { onClose: () => void }) {
   </div>
 }
 
-const pitchLayout: Record<Position, { left: number; top: number }> = {
-  PO: { left: 50, top: 90 },
-  DFI: { left: 18, top: 68 }, DFC: { left: 50, top: 68 }, DFD: { left: 82, top: 68 },
-  MI: { left: 18, top: 46 }, MC: { left: 50, top: 46 }, MD: { left: 82, top: 46 },
-  EI: { left: 18, top: 24 }, DC: { left: 50, top: 24 }, ED: { left: 82, top: 24 },
-}
-
-type PitchPlayer = Pick<Player, 'id' | 'name' | 'icon' | 'color' | 'preferredPosition'> & { secondaryPosition?: Position; kind?: 'guest' | 'roster' }
-type PitchTeam = { name: string; players: readonly PitchPlayer[]; operationalRating?: number }
-type PitchSpot = PitchPlayer & { position?: Position; secondary: boolean }
-
-// Places each player in the role the matcher fields: primary position, or secondary when it evens the match.
-function pitchLineup(team: PitchTeam, opponent: PitchTeam): PitchSpot[] {
-  const members = ({ players }: PitchTeam) => players.map((player) =>
-    ({ ...player, rating: 'baseRating' in player ? operationalRating(player as Player) : undefined }))
-  const { lineups: [lineup] } = assignLineups(members(team), members(opponent))
-  return team.players.map((player, index) => ({ ...player, position: lineup[index]?.position, secondary: lineup[index]?.source === 'secondary' }))
-    .sort((a, b) => Number(isGoalkeeper(b.position)) - Number(isGoalkeeper(a.position)))
-}
-
-const pitchLabel = (player: PitchSpot) =>
-  player.secondary && player.position ? `${formatSharedPlayerName(player)} (${player.position})` : formatSharedPlayerName(player)
-
-function pitchCoordinates(player: PitchSpot, players: PitchSpot[]) {
-  const layout = player.position ? pitchLayout[player.position] : { left: 50, top: 50 }
-  const matching = players.filter((entry) => entry.position === player.position)
-  const offset = (matching.findIndex((entry) => entry.id === player.id) - (matching.length - 1) / 2) * 14
-  return { left: Math.min(90, Math.max(10, layout.left + offset)), top: layout.top }
+// The shared image draws the same board as the app: same roles, same spots, same labels.
+const pitchImagePlayers = (team: PitchTeam, opponent: PitchTeam) => {
+  const players = pitchLineup(team, opponent)
+  return players.map((player) => ({ label: pitchLabel(player), icon: player.icon, color: player.color, ...pitchCoordinates(player, players) }))
 }
 
 function Pitch({ team, opponent }: { team: PitchTeam; opponent: PitchTeam }) {
@@ -600,6 +578,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
   const activeRoster = useRef<string | null>(null)
   const rosterGeneration = useRef(0)
   const [players, setPlayers] = useState<Player[]>([])
+  const playerRatings = useMemo(() => new Map(players.map((player) => [player.id, operationalRating(player)])), [players])
   const [latestOffsets, setLatestOffsets] = useState(new Map<string, number>())
   const [chemistryPairs, setChemistryPairs] = useState<ChemistryPair[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -942,6 +921,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
       else setMessage(error instanceof Error ? error.message : 'No se pudo armar el partido.')
     }
   }
+  // Only managers see ratings, so only their matches carry a forecast (and a favourite on the link).
+  const matchForecast = canManageRatings && match ? forecastProposal(match, (id) => playerRatings.get(id)) : null
   const shareImage = async (link?: string) => {
     if (!match) return
     const display = officialProposal ?? projectDraftShare(match)
@@ -955,9 +936,11 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
           { label: display.teamTwo.name, players: display.teamTwo.players.map(formatSharedPlayerName), accent: '#9dc4ff' },
         ],
         unassigned: display.unassigned ? formatSharedPlayerName(display.unassigned) : undefined,
+        pitches: [pitchImagePlayers(display.teamOne, display.teamTwo), pitchImagePlayers(display.teamTwo, display.teamOne)],
       })
       if (!blob) { setMessage('No se pudo armar la imagen.'); return }
-      const text = formatMatchShareText(display.teamOne, display.teamTwo, display.unassigned, { header: formatMatchHeader(matchDetails), link })
+      const hype = link ? favouriteHype([match.teamOne.name, match.teamTwo.name], favouriteFromForecast(matchForecast)) : null
+      const text = formatMatchShareText(display.teamOne, display.teamTwo, display.unassigned, { header: formatMatchHeader(matchDetails), link, hype })
       const { outcome, linkCopied } = await shareMatchImage(blob, text, link)
       if (outcome === 'cancelled') return
       if (linkCopied) setMessage(outcome === 'downloaded' ? 'Imagen descargada. El link del partido quedó copiado: pegalo en el grupo.' : 'El link del partido también quedó copiado, por si no aparece en el mensaje.')
@@ -1423,7 +1406,8 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
           <div className="panel-heading"><div><p className="eyebrow">2 · PIZARRA</p><h2>Cancha del partido</h2></div></div>
           <MatchDetailsFields details={matchDetails} onChange={setMatchDetails} />
           <div className="pitches"><Pitch team={match.teamOne} opponent={match.teamTwo} /><Pitch team={match.teamTwo} opponent={match.teamOne} /></div>
-          <MatchShare rosterId={canManageRatings ? rosterId ?? undefined : undefined} match={match} chemistryPairs={chemistryPairs} details={matchDetails} onShare={shareImage} onMessage={setMessage} />
+          {matchForecast && <MatchForecastPanel forecast={matchForecast} names={[match.teamOne.name, match.teamTwo.name]} />}
+          <MatchShare rosterId={canManageRatings ? rosterId ?? undefined : undefined} forecast={matchForecast} match={match} chemistryPairs={chemistryPairs} details={matchDetails} onShare={shareImage} onMessage={setMessage} />
         </section>
         {canManageRatings && <section className="panel result"><p className="eyebrow">3 · RESULTADO</p>
           {recordableMatch ? <>

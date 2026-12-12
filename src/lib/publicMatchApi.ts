@@ -1,5 +1,5 @@
 import { positions, type Position } from '../domain/types'
-import type { MatchDetails, MatchVerdict, PublicLineup, PublicMatch, PublicPlayer, PublicReading, PublicTeam } from '../domain/publicMatch'
+import type { Favourite, FavouriteEdge, MatchDetails, MatchVerdict, PublicLineup, PublicMatch, PublicPlayer, PublicReading, PublicTeam } from '../domain/publicMatch'
 import { supabase } from './supabase'
 
 // Create, revoke and read public match links. With Supabase the data goes through the
@@ -28,6 +28,12 @@ function decodeTeam(value: unknown): PublicTeam | null {
   return players.every((player): player is PublicPlayer => player !== null) ? { name: value.name, players } : null
 }
 
+const edges: readonly FavouriteEdge[] = ['leve', 'claro', 'amplio']
+// Absent (older links) stays absent; anything but null or exactly { team: 0 | 1, edge } is invalid.
+const decodeFavourite = (value: unknown): Favourite | null | undefined => value === null ? null
+  : isObject(value) && Object.keys(value).length === 2 && (value.team === 0 || value.team === 1) && edges.includes(value.edge as FavouriteEdge)
+    ? { team: value.team, edge: value.edge as FavouriteEdge } : undefined
+
 const decodePair = (value: unknown) => value === null ? null
   : Array.isArray(value) && value.length === 2 && value.every((name) => isText(name, 60)) ? [value[0], value[1]] as [string, string] : undefined
 
@@ -40,13 +46,15 @@ export function decodePublicMatch(value: unknown): PublicMatch | null {
   const pairs = Array.isArray(reading.partnerships) && reading.partnerships.length === 2 ? reading.partnerships.map(decodePair) : []
   if (teams.length !== 2 || !teams[0] || !teams[1] || (lineup.unassigned !== null && !unassigned)
       || !verdicts.includes(reading.verdict as MatchVerdict) || pairs.length !== 2 || pairs.includes(undefined)) return null
+  const favourite = 'favourite' in reading ? decodeFavourite(reading.favourite) : undefined
+  if ('favourite' in reading && favourite === undefined) return null
   const optional = (field: unknown, pattern: RegExp) => typeof field === 'string' && pattern.test(field) ? field : null
   return {
     venue: typeof value.venue === 'string' && isText(value.venue, 60) ? value.venue : null,
     kickoffDate: optional(value.kickoffDate, /^\d{4}-\d{2}-\d{2}$/),
     kickoffTime: optional(value.kickoffTime, /^\d{2}:\d{2}$/),
     lineup: { teams: [teams[0], teams[1]], unassigned } satisfies PublicLineup,
-    reading: { verdict: reading.verdict as MatchVerdict, partnerships: [pairs[0] ?? null, pairs[1] ?? null] } satisfies PublicReading,
+    reading: { verdict: reading.verdict as MatchVerdict, partnerships: [pairs[0] ?? null, pairs[1] ?? null], ...(favourite !== undefined ? { favourite } : {}) } satisfies PublicReading,
     expiresAt: typeof value.expiresAt === 'string' ? value.expiresAt : '',
   }
 }

@@ -18,6 +18,12 @@ it('lists match guests with team and goals but without offsets', () => {
   expect(markup).not.toContain('Luz (Claro) · 2 goles +')
 })
 
+it('opens the rating breakdown from a keyboard-reachable button on each match', () => {
+  const markup = render([entry()])
+  expect(markup).toMatch(/<button type="button" class="history-open" aria-label="Ver por qué cambió cada media: [^"]+ · Ganó Claro · Δ 1">/)
+  expect(markup).not.toContain('role="dialog"')
+})
+
 it('shows no guest line for roster-only matches', () => {
   expect(render([entry([])])).not.toContain('Invitados')
   expect(render([entry()])).not.toContain('Invitados')

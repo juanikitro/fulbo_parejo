@@ -1,7 +1,8 @@
 import { useId, useState } from 'react'
 import type { ChemistryPair } from '../domain/chemistry'
 import type { GuestMatchProposal } from '../domain/matchGuests'
-import { buildPublicLineup, buildPublicReading, formatMatchHeader, type MatchDetails } from '../domain/publicMatch'
+import { buildPublicLineup, buildPublicReading, formatMatchHeader, type MatchDetails, type PublicLineup, type PublicReading } from '../domain/publicMatch'
+import type { MatchForecast } from '../domain/ratingExplanation'
 import type { MatchProposal } from '../domain/types'
 import { publicMatchApi } from '../lib/publicMatchApi'
 import { publicMatchUrl } from '../lib/publicMatchRoute'
@@ -32,11 +33,28 @@ const expiryLabel = (expiresAt: string) => {
   return Number.isNaN(date.getTime()) ? '' : ` Vence el ${date.toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' })}.`
 }
 
+type CreateLink = typeof publicMatchApi.create
+
+/**
+ * Creates the link; a reading with a favourite is retried once without it, so sharing keeps
+ * working against a database that predates 20261212160000_public_match_favourite.sql.
+ */
+export async function createLinkWithFallback(create: CreateLink, rosterId: string, details: MatchDetails, lineup: PublicLineup, reading: PublicReading) {
+  try { return await create(rosterId, details, lineup, reading) }
+  catch (error) {
+    if (!('favourite' in reading)) throw error
+    const { favourite: _dropped, ...previous } = reading
+    return create(rosterId, details, lineup, previous)
+  }
+}
+
 // The single share action of the match: it shares the teams image and, when the user can publish
 // the match, creates (or reuses) the public link and writes it into the share text. Without a
 // roster (guest mode) or permission it shares only the image.
-export function MatchShare({ rosterId, match, chemistryPairs, details, onShare, onMessage }: {
+export function MatchShare({ rosterId, match, chemistryPairs, details, forecast, onShare, onMessage }: {
   rosterId?: string
+  /** Pre-match forecast; the link stores only its favourite bucket. Null or absent: no favourite. */
+  forecast?: MatchForecast | null
   match: MatchProposal | GuestMatchProposal
   chemistryPairs: readonly ChemistryPair[]
   details: MatchDetails
@@ -55,7 +73,7 @@ export function MatchShare({ rosterId, match, chemistryPairs, details, onShare, 
       let url = current?.url
       if (rosterId && !url) {
         try {
-          const created = await publicMatchApi.create(rosterId, details, lineup, buildPublicReading(match, chemistryPairs))
+          const created = await createLinkWithFallback(publicMatchApi.create, rosterId, details, lineup, buildPublicReading(match, chemistryPairs, forecast ?? null))
           url = publicMatchUrl(window.location.origin, created.token)
           setLink({ ...created, url, fingerprint })
         } catch (error) {

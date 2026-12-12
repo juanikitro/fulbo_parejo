@@ -71,4 +71,13 @@ describe('decodePublicMatch', () => {
     expect(decodePublicMatch({ ...valid, lineup: { ...lineup, teams: [{ name: 'A', players: [{ ...player('X'), color: 'red' }] }, lineup.teams[1]] } })).toBeNull()
     expect(decodePublicMatch('nope')).toBeNull()
   })
+
+  it('keeps a closed favourite and rejects anything else in it', () => {
+    const favourite = { team: 1, edge: 'claro' }
+    expect(decodePublicMatch({ ...valid, reading: { ...reading, favourite } })?.reading.favourite).toEqual(favourite)
+    expect(decodePublicMatch({ ...valid, reading: { ...reading, favourite: null } })?.reading.favourite).toBeNull()
+    for (const bad of [{ team: 2, edge: 'claro' }, { team: 0, edge: 'paliza' }, { team: 0, edge: 'leve', margin: 1.3 }, 'Oscuro', 1]) {
+      expect(decodePublicMatch({ ...valid, reading: { ...reading, favourite: bad } })).toBeNull()
+    }
+  })
 })

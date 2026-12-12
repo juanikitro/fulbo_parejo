@@ -46,7 +46,7 @@ export type HistoryEntry = {
   outcome: 'team_one' | 'team_two' | 'draw'
   goalDifference: number | null
   unassignedPlayerId?: string | null
-  playerOffsets: { playerId: string; playerName: string; offset: number; performanceRating: PerformanceRating; goals?: number | null; team?: 1 | 2; ordinal?: number; originalPlayerId?: string }[]
+  playerOffsets: { playerId: string; playerName: string; offset: number; performanceRating: PerformanceRating; goals?: number | null; team?: 1 | 2; ordinal?: number; originalPlayerId?: string; ratingAfter?: number | null; ratingSdAfter?: number | null }[]
   /** Temporary guests of the match (never rated); always set by toHistoryEntries. */
   guests?: { name: string; team: 1 | 2 | null; goals: number | null }[]
 }
@@ -64,7 +64,7 @@ export type PlayerMatchHistoryEntry = {
 export type RosterSummary = { id: string; name: string; ownerId: string }
 export type HistoryPage = { entries: HistoryEntry[]; hasMore: boolean }
 type HistoryResult = { outcome: HistoryEntry['outcome']; goal_difference: number | null }
-type HistoryParticipant = { player_id?: string; team?: 1 | 2; ordinal?: number; rating_offset: number | string; performance_rating: PerformanceRating; goals?: number | null; players: { id: string; name: string } | { id: string; name: string }[] | null }
+type HistoryParticipant = { player_id?: string; team?: 1 | 2; ordinal?: number; rating_offset: number | string; rating_after?: number | string | null; rating_sd_after?: number | string | null; performance_rating: PerformanceRating; goals?: number | null; players: { id: string; name: string } | { id: string; name: string }[] | null }
 type HistoryRow = { id: string; created_at: string; unassigned_player_id?: string | null; match_results: HistoryResult | HistoryResult[] | null; match_participants: HistoryParticipant[] | null; match_guests?: { name: string; team: 1 | 2 | null; ordinal: number; goals: number | null }[] | null }
 type ChemistryHistoryRow = { match_results: { outcome: ChemistryMatch['outcome'] } | { outcome: ChemistryMatch['outcome'] }[] | null; match_participants: { player_id: string; team: 1 | 2 }[] | null }
 type PlayerHistoryRow = { match_id: string; team: 1 | 2; rating_offset: number | string; rating_after?: number | string | null; rating_sd_after?: number | string | null; performance_rating: PerformanceRating; goals?: number | null; matches: { created_at: string; match_results: HistoryResult | HistoryResult[] | null } | { created_at: string; match_results: HistoryResult | HistoryResult[] | null }[] | null }
@@ -369,6 +369,8 @@ export const toHistoryEntries = (rows: HistoryRow[]): HistoryEntry[] => rows.fla
     return [{ playerId: player.id, playerName: player.name, offset: Number(participant.rating_offset), performanceRating: participant.performance_rating ?? 0,
       ...(participant.team ? { team: participant.team } : {}), ...(participant.ordinal !== undefined ? { ordinal: participant.ordinal } : {}),
       ...(participant.team && participant.ordinal !== undefined ? { originalPlayerId: player.id } : {}),
+      ...(participant.rating_after !== undefined ? { ratingAfter: nullableNumber(participant.rating_after) } : {}),
+      ...(participant.rating_sd_after !== undefined ? { ratingSdAfter: nullableNumber(participant.rating_sd_after) } : {}),
       ...optionalGoals(participant.goals) }]
   })
   const guests = [...(match.match_guests ?? [])]
@@ -409,7 +411,7 @@ export const toPlayerMatchHistoryEntries = (rows: PlayerHistoryRow[]): PlayerMat
 
 export async function loadHistory(rosterId: string, offset = 0, pageSize = 20): Promise<HistoryPage> {
   if (demo) return demo.loadHistory(rosterId, offset, pageSize)
-  const response = await client().from('matches').select('id,created_at,unassigned_player_id,match_results(outcome,goal_difference),match_participants(team,ordinal,player_id,rating_offset,performance_rating,goals,players(id,name)),match_guests(name,team,ordinal,goals)').eq('roster_id', rosterId).eq('status', 'completed').order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + pageSize)
+  const response = await client().from('matches').select('id,created_at,unassigned_player_id,match_results(outcome,goal_difference),match_participants(team,ordinal,player_id,rating_offset,rating_after,rating_sd_after,performance_rating,goals,players(id,name)),match_guests(name,team,ordinal,goals)').eq('roster_id', rosterId).eq('status', 'completed').order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + pageSize)
   if (response.error) throw response.error
   return toHistoryPage(response.data as unknown as HistoryRow[], pageSize)
 }

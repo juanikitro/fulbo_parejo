@@ -125,6 +125,32 @@ The full replay costs the same as before this change. The remaining incremental 
 
 **Seam with guest results.** `20261211200000_guest_match_results.sql` replaced the old `replay_roster_ratings` body. This migration runs after it and moves that body, guest terms included, into `rating_replay_timeline`. Future model changes edit `rating_replay_timeline` (and `replay_roster_ratings_full` for priors and events); the model digest then invalidates old snapshots automatically.
 
+## Why a rating moved (match detail, `src/domain/ratingExplanation.ts`)
+
+**Problem.** The history card only showed each player's total change. A winner who lost points, or a loser who gained them, looked like a bug. It is not one: the sign comes from the result *against the expected margin*, plus the performance vote within the team.
+
+**What the user sees.** Tap a match in Historial (or focus its title button and press Enter). A sheet (`src/views/MatchRatingDetail.tsx`) shows:
+
+1. The expected margin before the match ("Oscuro llegaba como favorito por 1.28 goles"), the margin the model used ("Ganó Claro por 1", or "cuenta como 1.5" / "cuenta como 6" for an unknown or clamped margin), and what the gap does ("Claro rindió 2.28 goles más de lo esperado: …").
+2. Per team, its mean before the match, and per player the total change split into **Resultado vs. lo esperado** and **Voto &lt;level&gt;**.
+
+**How it is computed.** No new data or migration: the breakdown is rebuilt in the client from what the replay already stores per participant.
+
+| Value | Source |
+|-------|--------|
+| Pre-match mean | `rating_after − rating_offset` |
+| Expected margin | `0.15 × (team mean − team mean)`, with guests at the mean of the rated participants (same as the replay) |
+| Vote share | `σ²_after / (σ²_after + 6²) × (vote − team vote mean)`, re-centred per team. `σ_after` is `rating_sd_after`; votes are applied after the margin update and do not change the variance, so this is exact. |
+| Result share | `rating_offset − vote share`. It includes the full-covariance effect (uncertainty and links from past matches), which is why it differs between teammates. |
+
+`loadHistory` now also selects `rating_after` and `rating_sd_after`. A match without them (for example the local demo, whose history is empty) shows "No hay datos guardados para desglosar este partido." with the totals only.
+
+**Keeping it in step.** `ratingExplanation.ts` copies the replay constants (0.15, 1.5, 6, vote step 1, vote noise 6). Its test replays the whole SQL reference timeline (`src/calibration/fixtures/sql-replay-reference.json`) with the reference model and checks, for every match, the expected margin against `predictMatch` and the vote share against a second replay with all votes at 0 (precision 1e-9). Changing a constant in `rating_replay_timeline` and `src/calibration/model.ts` without this file makes that test fail.
+
+**Before the match (creator only).** The pitch panel shows "Qué se espera" above **Compartir** for owners and technical staff (`src/views/MatchForecast.tsx`). `forecastProposal` takes each roster player's current `learnedRating` (the replay's next pre-match mean) and counts guests at the mean, through the same `forecastMatch` the post-match breakdown uses. It says who is favourite and by how many goals (even below 0.25), and which result makes each team's players gain: the favourite needs to win by `floor(margin) + 1` goals or more; at a margin of 6 or more it cannot gain, since the model counts at most 6. It leaves out correlations and votes, and says so for votes. Nothing of it reaches the public link.
+
+**Limitations.** The result share is not split further into "own result" and "correlation with past teammates"; the note in the sheet says so in plain words. The history card still groups pills by sign, not by team.
+
 ## Calibration (offline harness, `src/calibration/`)
 
 **Why.** The constants were reasoned defaults. Fitting them needs data, and this work had no access to production. The harness is offline and reproducible, so it can be re-run on a real export.
