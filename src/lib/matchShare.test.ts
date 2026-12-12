@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { formatMatchShareText, formatMatchShareTitle, formatShareMovement } from './matchShare'
 
+describe('formatMatchShareText with hype', () => {
+  it('puts the hype line right before the link', () => {
+    const text = formatMatchShareText({ name: 'Claro', players: [] }, { name: 'Oscuro', players: [] }, undefined, { link: 'https://x/partido/t', hype: 'Claro llega con chapa de favorito.' })
+    expect(text.endsWith('🔥 Claro llega con chapa de favorito.\n\nMirá el partido: https://x/partido/t')).toBe(true)
+    expect(formatMatchShareText({ name: 'Claro', players: [] }, { name: 'Oscuro', players: [] })).not.toContain('🔥')
+  })
+})
+
 describe('formatMatchShareText', () => {
   it('includes both team rosters in the fallback text', () => {
     const summary = formatMatchShareText(

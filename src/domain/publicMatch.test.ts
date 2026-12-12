@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildPublicLineup, buildPublicReading, describePublicReading, formatMatchHeader, verdictFromGap, type PublicLineup } from './publicMatch'
+import { buildPublicLineup, buildPublicReading, describePublicReading, favouriteHype, favouriteFromForecast, formatMatchHeader, verdictFromGap, type PublicLineup } from './publicMatch'
+import { forecastMatch } from './ratingExplanation'
 import type { GuestMatchProposal } from './matchGuests'
 import type { MatchProposal, Player, Position } from './types'
 
@@ -62,8 +63,40 @@ describe('buildPublicReading', () => {
     expect(buildPublicReading(proposal(), pairs).partnerships).toEqual([['Ana', 'Moni'], null])
   })
 
+  it('tells who arrives as favourite, only as a closed edge, never a number', () => {
+    expect(favouriteFromForecast(forecastMatch([60], [60]))).toBeNull()
+    expect(favouriteFromForecast(forecastMatch([62.4], [60]))).toBeNull()
+    expect(favouriteFromForecast(forecastMatch([62.5], [60]))).toEqual({ team: 0, edge: 'leve' })
+    expect(favouriteFromForecast(forecastMatch([60], [66.7]))).toEqual({ team: 1, edge: 'claro' })
+    expect(favouriteFromForecast(forecastMatch([75], [60]))).toEqual({ team: 0, edge: 'amplio' })
+    expect(favouriteFromForecast(null)).toBeNull()
+    expect(buildPublicReading(proposal(), [], forecastMatch([75], [60])).favourite).toEqual({ team: 0, edge: 'amplio' })
+    expect(buildPublicReading(proposal(), [], null)).toMatchObject({ favourite: null })
+    expect(buildPublicReading(proposal(), [])).not.toHaveProperty('favourite')
+  })
+
   it('reads a guest match as parejo, since mixed proposals carry no balance gap', () => {
     expect(buildPublicReading({ kind: 'guest-match', teamOne: { name: 'A', players: [] }, teamTwo: { name: 'B', players: [] } }, [])).toEqual({ verdict: 'parejo', partnerships: [null, null] })
+  })
+})
+
+describe('favouriteHype', () => {
+  const names = ['Equipo Claro', 'Equipo Oscuro'] as const
+  it('sells the favourite and the underdog for each edge without numbers', () => {
+    expect(favouriteHype(names, { team: 1, edge: 'leve' })).toBe('Equipo Oscuro llega con un toque de ventaja en los papeles… pero los papeles no juegan. Equipo Claro huele el batacazo.')
+    expect(favouriteHype(names, { team: 0, edge: 'claro' })).toBe('Equipo Claro llega con chapa de favorito. Equipo Oscuro sale a romper el pronóstico y a callar bocas.')
+    expect(favouriteHype(names, { team: 0, edge: 'amplio' })).toBe('Equipo Claro es candidato firme. Si Equipo Oscuro da el golpe, es el batacazo del año.')
+    expect(favouriteHype(names, null)).toBeNull()
+  })
+
+  it('replaces the forecast on the page and keeps the verdict from contradicting it', () => {
+    const lineup = buildPublicLineup(proposal())
+    const plain = describePublicReading(lineup, { verdict: 'parejo', partnerships: [null, null] })
+    const hyped = describePublicReading(lineup, { verdict: 'parejo', partnerships: [null, null], favourite: { team: 1, edge: 'leve' } })
+    expect(hyped.forecast).toBe(`Pronóstico: ${favouriteHype([lineup.teams[0].name, lineup.teams[1].name], { team: 1, edge: 'leve' })}`)
+    expect(hyped.tagline).not.toContain('nadie llega de favorito')
+    expect(plain.tagline).toContain('nadie llega de favorito')
+    expect(describePublicReading(lineup, { verdict: 'parejo', partnerships: [null, null], favourite: null })).toEqual(plain)
   })
 })
 
