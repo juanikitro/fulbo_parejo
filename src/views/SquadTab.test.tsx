@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import SquadTab from './SquadTab'
 import type { Player } from '../domain/types'
 
@@ -51,12 +51,19 @@ it('shows the pull indicator only when a refresh handler is provided', () => {
   expect(html).toContain('pull-indicator')
 })
 
-it('hides the contacts import where the Contact Picker is not available', () => {
+it('never offers the contacts import, even where the Contact Picker exists', () => {
   const noop = () => {}
-  const html = renderToStaticMarkup(<SquadTab players={[]} activePlayers={[]} latestOffsets={new Map()} onCreatePlayer={noop} onImportContacts={noop}
-    onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} onAssessRatings={noop} />)
-  expect(html).not.toContain('Desde contactos')
-  expect(html).toContain('Crear jugador')
+  vi.stubGlobal('navigator', { contacts: {} })
+  vi.stubGlobal('window', { ContactsManager: class {} })
+  try {
+    const html = renderToStaticMarkup(<SquadTab players={[]} activePlayers={[]} latestOffsets={new Map()} onCreatePlayer={noop}
+      onOpenPlayerDetail={noop} onEditPlayer={noop} onArchivePlayer={noop} onExport={noop} onAssessRatings={noop} />)
+    expect(html).not.toContain('Desde contactos')
+    expect(html).toContain('Reajustar medias')
+    expect(html).toContain('Crear jugador')
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 it('offers search, sorting and filters for every player attribute', () => {

@@ -6,7 +6,7 @@ Backlog items 13, 14 and 15 of `docs/mobile-first.md` (spec S7).
 
 1. **App shortcuts.** Long-pressing the installed icon offers "Nuevo partido", "Cargar resultado" and "Plantel". They open `/?tab=match`, `/?tab=match&action=result` and `/?tab=squad`.
 2. **Web Share Target.** The app is offered in the system share sheet. Sharing a WhatsApp list opens the app on the match tab with the "Pegar lista de WhatsApp" review (`views/WhatsAppListImport.tsx`, from main) already filled with the shared text, so the organizer confirms matches and can create unknown players there. A blank share shows "No encontré texto en lo que compartiste."
-3. **Contact Picker.** In Plantel, "Desde contactos" (only where `navigator.contacts` and `ContactsManager` exist) picks several contacts. The player form opens once per name, prefilled, with a "1 de 3" indicator and a "Terminar" button.
+3. **Contact Picker (button removed on 12 December 2026).** The "Desde contactos" button pushed "Reajustar medias" out of its column on phones, so Plantel no longer shows it. The queue code (`src/lib/contactQueue.ts`, the queue in the player editor) is still there, but nothing starts it. Original behaviour: in Plantel, "Desde contactos" (only where `navigator.contacts` and `ContactsManager` exist) picks several contacts. The player form opens once per name, prefilled, with a "1 de 3" indicator and a "Terminar" button.
 
 ## How
 
