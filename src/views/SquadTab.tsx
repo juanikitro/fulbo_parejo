@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState, type CSSProperties } from 'react'
-import { contactsSupported, pickContactNames } from '../lib/contactQueue'
 import { positionLabel } from '../data/catalog'
 import { certaintyLabel, certaintyLevel } from '../domain/initialRating'
 import { RATING_SCALE } from '../domain/elo'
@@ -15,7 +14,6 @@ type SquadTabProps = {
   latestOffsets: ReadonlyMap<string, number>
   onCreatePlayer: () => void
   /** Receives the names picked with the Contact Picker; the button shows only where the API exists. */
-  onImportContacts?: (names: string[]) => void
   onOpenPlayerDetail: (player: Player) => void | Promise<void>
   onEditPlayer: (player: Player) => void
   onArchivePlayer: (player: Player) => void | Promise<void>
@@ -95,8 +93,7 @@ function PlayerRow({ player, scale, offset, onOpenPlayerDetail, onEditPlayer, on
   </div>
 }
 
-export default function SquadTab({ activePlayers, players, latestOffsets, onCreatePlayer, onImportContacts, onOpenPlayerDetail, onEditPlayer, onArchivePlayer, onExport, onAssessRatings, onRefresh }: SquadTabProps) {
-  const [contactsAvailable] = useState(() => Boolean(onImportContacts) && contactsSupported())
+export default function SquadTab({ activePlayers, players, latestOffsets, onCreatePlayer, onOpenPlayerDetail, onEditPlayer, onArchivePlayer, onExport, onAssessRatings, onRefresh }: SquadTabProps) {
   const pull = usePullToRefresh(onRefresh)
   const [filters, setFilters] = useState<SquadFilters>(defaultSquadFilters)
   const visiblePlayers = useMemo(() => filterSquad(activePlayers, filters, latestOffsets), [activePlayers, filters, latestOffsets])
@@ -105,7 +102,7 @@ export default function SquadTab({ activePlayers, players, latestOffsets, onCrea
 
   const scale = RATING_SCALE
 
-  return <section className="panel">{onRefresh && <div className="pull-indicator" data-status={pull.status} style={{ '--pull': `${pull.distance}px` } as CSSProperties} role="status" aria-live="polite">{pull.status !== 'idle' && <><i aria-hidden="true" /><span>{pull.status === 'refreshing' ? 'Actualizando…' : pull.status === 'ready' ? 'Soltá para actualizar' : 'Tirá para actualizar'}</span></>}</div>}<div className="panel-heading"><div><p className="eyebrow">TU PLANTEL</p><h2>{activePlayers.length} jugadores activos</h2></div><div className="panel-heading-actions"><button type="button" className="cancel-button" disabled={activePlayers.length < 3} title={activePlayers.length < 3 ? 'Hacen falta al menos 3 jugadores activos' : undefined} onClick={onAssessRatings}><span aria-hidden="true">⚖️</span>Reajustar medias</button>{contactsAvailable && <button type="button" className="cancel-button contacts-button" onClick={() => void pickContactNames().then((names) => { if (names.length) onImportContacts?.(names) })}><span aria-hidden="true">📇</span>Desde contactos</button>}<button onClick={onCreatePlayer}>+ Crear jugador</button></div></div>
+  return <section className="panel">{onRefresh && <div className="pull-indicator" data-status={pull.status} style={{ '--pull': `${pull.distance}px` } as CSSProperties} role="status" aria-live="polite">{pull.status !== 'idle' && <><i aria-hidden="true" /><span>{pull.status === 'refreshing' ? 'Actualizando…' : pull.status === 'ready' ? 'Soltá para actualizar' : 'Tirá para actualizar'}</span></>}</div>}<div className="panel-heading"><div><p className="eyebrow">TU PLANTEL</p><h2>{activePlayers.length} jugadores activos</h2></div><div className="panel-heading-actions"><button type="button" className="cancel-button" disabled={activePlayers.length < 3} title={activePlayers.length < 3 ? 'Hacen falta al menos 3 jugadores activos' : undefined} onClick={onAssessRatings}><span aria-hidden="true">⚖️</span>Reajustar medias</button><button onClick={onCreatePlayer}>+ Crear jugador</button></div></div>
     {activePlayers.length > 0 && <SquadFilterControls filters={filters} onChange={(patch) => setFilters((current) => ({ ...current, ...patch }))} />}
     {filtering && <div className="squad-filter-status"><p className="muted" aria-live="polite">Mostrando {visiblePlayers.length} de {activePlayers.length}</p><button type="button" className="cancel-button" onClick={clearFilters}>Limpiar filtros</button></div>}
     {visiblePlayers.length ? <div className="squad-grid">{visiblePlayers.map((player) => <PlayerRow key={player.id} player={player} scale={scale} offset={latestOffsets.get(player.id)} onOpenPlayerDetail={onOpenPlayerDetail} onEditPlayer={onEditPlayer} onArchivePlayer={onArchivePlayer} />)}</div>

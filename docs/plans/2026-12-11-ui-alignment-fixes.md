@@ -9,7 +9,7 @@ Small visual fixes on the call-up, squad and header, plus a layout fix for the t
 | Header icons and the custom-mode toggle | The icon buttons now center their icon with flexbox instead of grid. |
 | Call-up tools | "Pegar lista de WhatsApp" is now **"Pegar desde WhatsApp"**. "Asignar desde el plantel" is now **"📌 Equipos fijos"** and sits next to it in one row (`.callup-tools`). The "Fijar jugadores" heading and its helper text are gone. |
 | Fixed teams | `TeamAssignmentControls` takes a `leadingAction` prop and renders it first in the same toolbar. The proposal note, "Quitar todas las asignaciones" and the per-player list appear only when needed. The counter moved into the toggle label (`Equipos fijos · N`). |
-| Squad heading actions | "⚖️ Reajustar medias" and "📇 Desde contactos" wrap the emoji in an `aria-hidden` span. The buttons are `inline-flex`, so the icon stays vertically centered when the label wraps. |
+| Squad heading actions | "⚖️ Reajustar medias" (and "📇 Desde contactos", removed on 12 December 2026) wrap the emoji in an `aria-hidden` span. The buttons are `inline-flex`, so the icon stays vertically centered when the label wraps. |
 | Team cards | Below 480 px the two cards stack and the VS column becomes a horizontal strip. Names break between words (`overflow-wrap: break-word`), no longer letter by letter. |
 
 ## Why

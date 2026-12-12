@@ -22,7 +22,7 @@ import { applyThemeColor } from './lib/themeColor'
 import { createViewTransition, prefersReducedMotion, scrollTopBehavior } from './lib/viewTransition'
 import { SkeletonRows } from './views/Skeleton'
 import { haptic } from './lib/haptics'
-import { advanceContactQueue, contactQueueProgress, createContactQueue, currentContact, type ContactQueue } from './lib/contactQueue'
+import { advanceContactQueue, contactQueueProgress, currentContact, type ContactQueue } from './lib/contactQueue'
 import { parseStartupIntent, resolveStartupIntent, stripStartupParams } from './lib/startupIntent'
 import { useDelegatedLongPress } from './lib/longPress'
 import { useDragSwap, type DragItem } from './lib/dragSwap'
@@ -1033,10 +1033,6 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
     setDraft({ ...blankDraft, name: currentContact(queue) ?? '', baseRating: String(Math.round(rosterMean)), icon: playerIcons[Math.floor(Math.random() * playerIcons.length)]! })
     setEditorOpen(true)
   }
-  const importContacts = (names: string[]) => {
-    const queue = createContactQueue(names)
-    if (queue) openContactEditor(queue)
-  }
   const nextContact = () => {
     const next = contactQueue ? advanceContactQueue(contactQueue) : null
     if (next) openContactEditor(next)
@@ -1364,7 +1360,7 @@ function AuthenticatedApp({ userId, themePreference, changeThemePreference, plan
         else setStartupAttempt((attempt) => attempt + 1)
       }}>Reintentar</button></section>}
     {manager && <>
-    {canManageRatings && tab === 'squad' && <Suspense fallback={<TabLoader />}><SquadTab onRefresh={refreshRoster} activePlayers={active} players={players} latestOffsets={latestOffsets} onCreatePlayer={() => openPlayerEditor()} onImportContacts={importContacts} onOpenPlayerDetail={openPlayerDetail} onEditPlayer={openPlayerEditor} onArchivePlayer={archive} onExport={() => downloadJson(players)} onAssessRatings={() => setAssessmentOpen(true)} /></Suspense>}
+    {canManageRatings && tab === 'squad' && <Suspense fallback={<TabLoader />}><SquadTab onRefresh={refreshRoster} activePlayers={active} players={players} latestOffsets={latestOffsets} onCreatePlayer={() => openPlayerEditor()} onOpenPlayerDetail={openPlayerDetail} onEditPlayer={openPlayerEditor} onArchivePlayer={archive} onExport={() => downloadJson(players)} onAssessRatings={() => setAssessmentOpen(true)} /></Suspense>}
     {tab === 'match' && (rosterLoading ? <TabLoader panel label="Cargando tu plantel…" /> : <section className="match-flow">
       {guest && active.length === 0 && <GuestQuickStart saving={saving} onAddNames={addGuestPlayers} onLoadSample={() => void loadSampleRoster()} />}
       <section className="panel callup" hidden={Boolean(guest) && active.length === 0}>
