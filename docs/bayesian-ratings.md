@@ -153,7 +153,7 @@ The full replay costs the same as before this change. The remaining incremental 
 
 ## Calibration (offline harness, `src/calibration/`)
 
-**Why.** The constants were reasoned defaults. Fitting them needs data, and this work had no access to production. The harness is offline and reproducible, so it can be re-run on a real export.
+**Why.** The constants were reasoned defaults. Fitting them needs data; the first version of this harness had no access to production. The harness is offline and reproducible, so it can be re-run on a real export.
 
 **How it works.**
 
@@ -184,13 +184,27 @@ The full replay costs the same as before this change. The remaining incremental 
 
 - When the data follow the defaults, the defaults score within 0.002 log-likelihood per match of the optimum. Each fitted value is within one grid step.
 - Goals per point and margin noise are recoverable. σ₀ and drift are weakly identifiable from a few hundred matches.
-- **Decision: the shipped defaults stay.** Synthetic data can only show that the harness works; it cannot say which constants fit real football. Fitting on real data is pending a user export.
+- **Decision: the shipped defaults stay.** Synthetic data can only show that the harness works; it cannot say which constants fit real football. The real-data fit is below.
 - Tightly balanced teams carry little signal and bias the fitted goals-per-point downward. Real rosters that balance well may under-estimate it.
+
+**Real-data findings (2026-12-12).** Exported read-only from production through `railway ssh` into the `postgres` service (`default_transaction_read_only=on`, no TCP proxy, no writes). Three rosters had completed matches: 13, 11 and 2.
+
+| Roster | Players / matches | Defaults LL | Best fit (σ₀ / k / noise / drift) | Best LL |
+|--------|-------------------|-------------|-----------------------------------|---------|
+| A | 44 / 13 (42 base/assessment events) | −2.587 | 20 / 0.20 / 2.25 / 3 | −2.530 |
+| B | 4 / 11 (10 wins without goal difference, mostly guests) | −3.929 | 20 / 0.30 / 4 / 3 | −3.081 |
+
+- Roster B is not usable: four rated players, and ten of eleven results carry no goal difference. Roster C (two matches) was not fitted.
+- On roster A, a profile over goals per point with the other constants at their defaults gives LL −2.665 (0.05), −2.623 (0.10), −2.588 (0.15), −2.564 (0.20), −2.555 (0.25), −2.557 (0.30), −2.587 (0.40). The optimum is near 0.25, but the gain over 0.15 is 0.03 per match over 13 matches, well inside the noise: single results miss the prediction by up to 5 goals.
+- **Is the favourite over-punished?** Walk-forward with the defaults, the eight matches with a favourite (expected margin above 0.375 goals) ended on average 0.47 goals **better** for the favourite than expected. The data show no sign that 0.15 is too high; if anything it is slightly low. A value of 0.20-0.25 would make favourites under-perform on average instead.
+- Every expected margin was below 1.7 goals, because the teams are balanced. As the synthetic study warns, that biases the fit downward and leaves goals per point weakly identified.
+- σ₀ and drift went to the edge of the grid (20 and 3). With 13 matches this is over-fitting, not evidence.
+- **Decision: the constants stay.** The rule above asks for a clear gain on more than one roster; there is one usable roster and the gain is not clear. Re-run after about 40 matches with goal difference on roster A, or on a second real roster.
 
 ## Limitations
 
 - Every rating is on the 1-100 scale since `20261212110000`; the 10-point parts of the sections above describe history.
-- The constants (σ₀ 10, 0.15 goals/point, noise 2.5, drift 1, assessment noise 5) are still reasoned defaults. The calibration harness exists, but it has only run on synthetic data. Fitting on real data waits for an export.
+- The constants (σ₀ 10, 0.15 goals/point, noise 2.5, drift 1, assessment noise 5) are still reasoned defaults. The first real-data fit (2026-12-12, one usable roster with 13 matches) did not justify changing them; see "Real-data findings".
 - A covariance update can move players who were not in a match. Their `rating_offset` rows do not show that movement; the final `learned_rating` and `rating_sd` do.
 - Only pure appends are incremental. Any edit, back-dated match, base edit, reset or assessment still costs a full replay, which is O(matches × roster²).
 - The incremental path still reads the whole history once to check the digest. That pass is linear and set-based, but not constant time.
